@@ -231,7 +231,7 @@ func TestOverviewAndNetworkOpen(t *testing.T) {
 	h := newPagesHarness(t)
 	h.open("Overview")
 	frame := h.render("overview")
-	if !strings.Contains(frame, "encounters") {
+	if !strings.Contains(strings.ToLower(frame), "encounters") {
 		t.Error("overview should show recent encounters")
 	}
 	msg := runCmd(h.key("enter"))

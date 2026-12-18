@@ -203,8 +203,8 @@ func (p *Overview) View(ctx *Context, width, height int) string {
 	}
 	lp := w.Panel(t, "Solo LP", lpBody, mid[1], midH, false)
 
-	// ---- bottom: top champs, recent games, insights ----
-	bot := w.Split(width, 4, 5, 5)
+	// ---- bottom: top champs, recent games, encounters, insights ----
+	bot := w.Split(width, 4, 5, 4, 4)
 	cw, ch := w.Inner(bot[0], botH)
 	champs := analytics.ByChampion(ctx.Games, analytics.SortGames)
 	var items []w.BarItem
@@ -222,20 +222,51 @@ func (p *Overview) View(ctx *Context, width, height int) string {
 	}
 	topChamps := w.Panel(t, "Top champions", w.BarList(t, items, cw), bot[0], botH, false)
 
+	// recent games: a list; ◆n marks players met in other games too
 	rw, rh := w.Inner(bot[1], botH)
+	p.gameCur = clampCursor(p.gameCur, len(ctx.Games))
+	gOff := scrollOffset(p.gameCur, 0, len(ctx.Games), rh)
 	var rec []string
-	for i, g := range ctx.Games {
-		if i >= rh {
-			break
-		}
+	for i := gOff; i < len(ctx.Games) && i < gOff+rh; i++ {
+		g := ctx.Games[i]
+		sel := p.focus == 0 && i == p.gameCur
 		res, rs := resultCell(t, g.Win)
-		line := rs.Render(w.Fit(res, 5)) + w.Fit(t.Value.Render(g.Champion), 11) + " " +
-			w.Fit(kdaStr(g), 9) + " " + t.Label.Render(w.Fit(analytics.QueueName(g.QueueID, g.Mode), 9)) + " " + t.Faint.Render(analytics.Ago(g.CreatedAt))
+		line := cursorMark(t, sel) + rs.Render(w.Fit(res, 5)) + w.Fit(t.Value.Render(g.Champion), 11) + " " +
+			w.Fit(kdaStr(g), 9) + " " + w.Fit(metBadge(t, p.met[g.GameID]), 4) + t.Faint.Render(analytics.Ago(g.CreatedAt))
 		rec = append(rec, w.Fit(line, rw))
 	}
-	recentP := w.Panel(t, "Recent games", strings.Join(rec, "\n"), bot[1], botH, false)
+	recentP := w.Panel(t, "Recent games", strings.Join(rec, "\n"), bot[1], botH, p.focus == 0)
 
-	inw, _ := w.Inner(bot[2], botH)
+	// recent encounters: players from the last few games seen before
+	ew, eh := w.Inner(bot[2], botH)
+	var enc []string
+	switch {
+	case len(p.encs) == 0 && p.pending:
+		enc = append(enc, t.Faint.Render("looking…"))
+	case len(p.encs) == 0:
+		enc = append(enc, wrap(t.Faint.Render("Nobody from your recent games has shown up twice yet."), ew)...)
+	default:
+		p.encCur = clampCursor(p.encCur, len(p.encs))
+		eOff := scrollOffset(p.encCur, 0, len(p.encs), eh)
+		for i := eOff; i < len(p.encs) && i < eOff+eh; i++ {
+			e := p.encs[i]
+			sel := p.focus == 1 && i == p.encCur
+			rel := t.BlueTeam.Render("ally ")
+			if e.Relation == "enemy" {
+				rel = t.RedTeam.Render("enemy")
+			}
+			name := shortName(e.RiotID)
+			if name == "" {
+				name = champName(ctx, e.ChampionID)
+			}
+			line := cursorMark(t, sel) + rel + " " + w.Fit(t.Value.Render(name), max(4, ew-20)) + " " +
+				t.Faint.Render(w.FitRight(itoa(e.Games)+"×", 4)) + " " + record(t, e.Wins(), e.Games-e.Wins())
+			enc = append(enc, w.Fit(line, ew))
+		}
+	}
+	encP := w.Panel(t, "Recent encounters", strings.Join(enc, "\n"), bot[2], botH, p.focus == 1)
+
+	inw, _ := w.Inner(bot[3], botH)
 	var ins []string
 	for _, s := range analytics.Insights(ctx.Games) {
 		ins = append(ins, wrap(t.Accent.Render("› ")+s, inw)...)
@@ -243,12 +274,12 @@ func (p *Overview) View(ctx *Context, width, height int) string {
 	c := ctx.Counts
 	ins = append(ins, "")
 	ins = append(ins, wrap(t.Faint.Render("Collected: "+itoa(c.Games)+" games · "+itoa(c.Snapshots)+" live snapshots · "+itoa(c.NetGames)+" network logs"), inw)...)
-	insights := w.Panel(t, "Insights", strings.Join(ins, "\n"), bot[2], botH, false)
+	insights := w.Panel(t, "Insights", strings.Join(ins, "\n"), bot[3], botH, false)
 
 	return w.Col(
 		w.Row(profile, stats),
 		w.Row(formP, lp),
-		w.Row(topChamps, recentP, insights),
+		w.Row(topChamps, recentP, encP, insights),
 	)
 }
 
