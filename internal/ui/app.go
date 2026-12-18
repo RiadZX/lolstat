@@ -28,6 +28,25 @@ type App struct {
 	sync      func()
 	tabX      [][2]int
 	lastBench time.Time
+	stack     []pages.Page // detail screens open on top of the active tab
+}
+
+// top is the screen that receives keys and is drawn.
+func (a *App) top() pages.Page {
+	if n := len(a.stack); n > 0 {
+		return a.stack[n-1]
+	}
+	return a.pages[a.active]
+}
+
+func (a *App) capturing() bool {
+	c, ok := a.top().(pages.Capturer)
+	return ok && c.Capturing()
+}
+
+func (a *App) push(p pages.Page) tea.Cmd {
+	a.stack = append(a.stack, p)
+	return p.Update(pages.WheelMsg{}, a.ctx) // lets the screen start its lazy loads
 }
 
 // New builds the app. sync is called when the user asks for a match-history sync.
@@ -91,6 +110,9 @@ func (a *App) livePage() int {
 func (a *App) broadcast(msg tea.Msg) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, p := range a.pages {
+		cmds = append(cmds, p.Update(msg, a.ctx))
+	}
+	for _, p := range a.stack {
 		cmds = append(cmds, p.Update(msg, a.ctx))
 	}
 	return tea.Batch(cmds...)
@@ -167,16 +189,29 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.ctx.Benchmark = store.Benchmark(m)
 		return a, nil
 
+	case pages.Push:
+		return a, a.push(m.Page)
+	case pages.Pop:
+		if n := len(a.stack); n > 0 {
+			a.stack = a.stack[:n-1]
+		}
+		return a, nil
+	case pages.OpenMatch:
+		return a, a.push(pages.NewMatch(a.ctx, m.MatchID, m.GameID))
+	case pages.OpenPlayer:
+		return a, a.push(pages.NewPlayer(a.ctx, m.PUUID))
+
 	case tea.MouseMsg:
 		switch {
 		case m.Button == tea.MouseButtonWheelUp:
-			return a, a.pages[a.active].Update(pages.WheelMsg{Delta: -3}, a.ctx)
+			return a, a.top().Update(pages.WheelMsg{Delta: -3}, a.ctx)
 		case m.Button == tea.MouseButtonWheelDown:
-			return a, a.pages[a.active].Update(pages.WheelMsg{Delta: 3}, a.ctx)
+			return a, a.top().Update(pages.WheelMsg{Delta: 3}, a.ctx)
 		case m.Action == tea.MouseActionPress && m.Button == tea.MouseButtonLeft && m.Y == 0:
 			for i, r := range a.tabX {
 				if m.X >= r[0] && m.X < r[1] {
 					a.active = i
+					a.stack = nil
 					return a, a.pages[i].Update(pages.WheelMsg{}, a.ctx)
 				}
 			}
@@ -188,13 +223,25 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.showHelp = false
 			return a, nil
 		}
+		if m.String() == "ctrl+c" {
+			return a, tea.Quit
+		}
+		if a.capturing() {
+			return a, a.top().Update(m, a.ctx)
+		}
+		if len(a.stack) > 0 && (m.String() == "esc" || m.String() == "backspace") {
+			a.stack = a.stack[:len(a.stack)-1]
+			return a, nil
+		}
 		switch m.String() {
 		case "ctrl+c", "q":
 			return a, tea.Quit
-		case "tab", "right", "l":
+		case "tab":
+			a.stack = nil
 			a.active = (a.active + 1) % len(a.pages)
 			return a, a.pages[a.active].Update(pages.WheelMsg{}, a.ctx)
-		case "shift+tab", "left", "h":
+		case "shift+tab":
+			a.stack = nil
 			a.active = (a.active - 1 + len(a.pages)) % len(a.pages)
 			return a, a.pages[a.active].Update(pages.WheelMsg{}, a.ctx)
 		case "f":
@@ -216,11 +263,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if s := m.String(); len(s) == 1 && s[0] >= '1' && s[0] <= '9' {
 			if i := int(s[0] - '1'); i < len(a.pages) {
+				a.stack = nil
 				a.active = i
 				return a, a.pages[i].Update(pages.WheelMsg{}, a.ctx)
 			}
 		}
-		return a, a.pages[a.active].Update(m, a.ctx)
+		return a, a.top().Update(m, a.ctx)
 	}
 	// anything else (lazy loads etc.) goes to every page
 	return a, a.broadcast(msg)
@@ -241,7 +289,7 @@ func (a *App) View() string {
 	if a.showHelp {
 		body = a.help(a.width, bodyH)
 	} else {
-		body = a.pages[a.active].View(a.ctx, a.width, bodyH)
+		body = a.top().View(a.ctx, a.width, bodyH)
 	}
 	body = w.Block(body, a.width, bodyH)
 	return header + "\n" + body + "\n" + footer
@@ -293,8 +341,11 @@ func (a *App) header() string {
 
 func (a *App) footer() string {
 	t := a.ctx.Theme
-	keys := []pages.Binding{{Key: "tab/1-6", Desc: "switch"}, {Key: "f", Desc: a.ctx.Filter.String()}, {Key: "r", Desc: "sync"}, {Key: "?", Desc: "help"}, {Key: "q", Desc: "quit"}}
-	keys = append(keys, a.pages[a.active].Help()...)
+	keys := []pages.Binding{{Key: "tab/1-" + itoa(len(a.pages)), Desc: "switch"}, {Key: "f", Desc: a.ctx.Filter.String()}, {Key: "r", Desc: "sync"}, {Key: "?", Desc: "help"}, {Key: "q", Desc: "quit"}}
+	if len(a.stack) > 0 {
+		keys = []pages.Binding{{Key: "esc", Desc: "back"}, {Key: "?", Desc: "help"}}
+	}
+	keys = append(keys, a.top().Help()...)
 	var parts []string
 	for _, k := range keys {
 		parts = append(parts, t.Key.Render(k.Key)+" "+t.KeyDesc.Render(k.Desc))
@@ -329,7 +380,7 @@ func (a *App) help(width, height int) string {
 		row("?", "toggle this help"), row("q / ctrl+c", "quit"), "",
 		t.Big.Render("On this page"), "",
 	}
-	for _, b := range a.pages[a.active].Help() {
+	for _, b := range a.top().Help() {
 		lines = append(lines, row(b.Key, b.Desc))
 	}
 	c := a.ctx.Counts

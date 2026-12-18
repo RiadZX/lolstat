@@ -124,4 +124,34 @@ func listKeys(k tea.KeyMsg, page int) (delta int, home, end, ok bool) {
 // WheelMsg is sent to the active page for mouse wheel scrolling.
 type WheelMsg struct{ Delta int }
 
+// ---- Navigation between screens ----
+//
+// Any page can open a detail screen by returning one of these messages from a
+// tea.Cmd. The app keeps a stack of detail screens on top of the active tab:
+// the top one gets keys and is drawn; esc (or backspace) closes it.
+
+// Push opens p on top of the current screen.
+type Push struct{ Page Page }
+
+// Pop closes the top detail screen.
+type Pop struct{}
+
+// OpenMatch opens the match detail screen. Either field may be set: MatchID
+// ("EUW1_123") or GameID (the numeric id used by the games table).
+type OpenMatch struct {
+	MatchID string
+	GameID  int64
+}
+
+// OpenPlayer opens the dossier of one player by PUUID.
+type OpenPlayer struct{ PUUID string }
+
+// Send wraps a message in a command, e.g. `return pages.Send(pages.OpenMatch{GameID: id})`.
+func Send(msg tea.Msg) tea.Cmd { return func() tea.Msg { return msg } }
+
+// Capturer is implemented by pages that sometimes take raw text input (a search
+// box, for example). While Capturing returns true the app sends every key,
+// including q, esc, tab and digits, to the page instead of handling it.
+type Capturer interface{ Capturing() bool }
+
 var navHelp = []Binding{{"↑↓/jk", "move"}, {"PgUp/PgDn", "page"}}

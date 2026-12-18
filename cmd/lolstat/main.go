@@ -155,6 +155,7 @@ func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, cl
 		pages.NewHistory(),
 		pages.NewTrends(),
 		pages.NewNetwork(),
+		pages.NewPlayers(),
 	}
 	var col *collector.Collector
 	app := ui.New(ctx, ps, func() {
