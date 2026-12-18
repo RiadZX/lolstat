@@ -1,0 +1,6 @@
+lolstat.exe
+*.exe
+*.db
+*.db-*
+*.db.gz*
+backup-repo/

@@ -1,0 +1,127 @@
+// Package pages contains the dashboard's screens. Each screen is a Page: to add
+// a new one, write a type that implements Page and add it to the list in
+// cmd/lolstat. Pages read shared data from Context and keep their own cursor state.
+package pages
+
+import (
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/RiadZX/lolstat/internal/analytics"
+	"github.com/RiadZX/lolstat/internal/bus"
+	"github.com/RiadZX/lolstat/internal/model"
+	"github.com/RiadZX/lolstat/internal/store"
+	"github.com/RiadZX/lolstat/internal/ui/theme"
+)
+
+// Binding is one key shown in the help bar.
+type Binding struct{ Key, Desc string }
+
+// Page is one tab of the dashboard.
+type Page interface {
+	Title() string
+	// Update receives key messages only while the page is active, and data
+	// messages always. It may mutate the page and return a command.
+	Update(msg tea.Msg, ctx *Context) tea.Cmd
+	View(ctx *Context, w, h int) string
+	Help() []Binding
+}
+
+// Context is the shared, read-mostly state every page can use.
+type Context struct {
+	Store *store.Store
+	Theme *theme.Theme
+	Demo  bool
+
+	Filter   analytics.QueueFilter
+	AllGames []model.Game // newest first
+	Games    []model.Game // AllGames filtered by Filter
+
+	ChampNames map[int]string
+	ItemNames  map[int]string
+
+	Client      bus.Client
+	Live        *bus.Live // nil when no game is running
+	Net         *bus.Net  // network samples of the game in progress
+	Benchmark   store.Benchmark
+	NetSessions []model.NetSession
+	RankHist    []model.RankEntry
+	Counts      store.Counts
+	Logs        []bus.Log
+	Blink       bool // toggles every half second, for live indicators
+}
+
+// ApplyFilter recomputes Games from AllGames.
+func (c *Context) ApplyFilter() { c.Games = analytics.Filter(c.AllGames, c.Filter) }
+
+// SoloRank returns the current solo queue rank, if known.
+func (c *Context) SoloRank() (model.RankEntry, bool) {
+	for _, r := range c.Client.Ranks {
+		if r.Queue == "RANKED_SOLO_5x5" {
+			return r, true
+		}
+	}
+	if n := len(c.RankHist); n > 0 {
+		return c.RankHist[n-1], true
+	}
+	return model.RankEntry{}, false
+}
+
+// Messages pages can use to load extra data lazily.
+
+// SnapshotsLoaded carries the live snapshots stored for a game.
+type SnapshotsLoaded struct {
+	GameID    int64
+	Snapshots []model.Snapshot
+}
+
+// NetSamplesLoaded carries the network samples of one game.
+type NetSamplesLoaded struct {
+	Folder  string
+	Samples []model.NetSample
+}
+
+// LoadSnapshots finds the live session linked to a game and loads its snapshots.
+func LoadSnapshots(st *store.Store, gameID int64) tea.Cmd {
+	return func() tea.Msg {
+		sessions, _ := st.Sessions()
+		for _, s := range sessions {
+			if s.GameID == gameID {
+				sn, _ := st.Snapshots(s.ID)
+				return SnapshotsLoaded{GameID: gameID, Snapshots: sn}
+			}
+		}
+		return SnapshotsLoaded{GameID: gameID}
+	}
+}
+
+// LoadNetSamples loads one game's network samples.
+func LoadNetSamples(st *store.Store, folder string) tea.Cmd {
+	return func() tea.Msg {
+		s, _ := st.NetSamples(folder)
+		return NetSamplesLoaded{Folder: folder, Samples: s}
+	}
+}
+
+// listKeys maps common navigation keys to a cursor delta. ok is false for other keys.
+func listKeys(k tea.KeyMsg, page int) (delta int, home, end, ok bool) {
+	switch k.String() {
+	case "up", "k":
+		return -1, false, false, true
+	case "down", "j":
+		return 1, false, false, true
+	case "pgup", "ctrl+u":
+		return -page, false, false, true
+	case "pgdown", "ctrl+d":
+		return page, false, false, true
+	case "home", "g":
+		return 0, true, false, true
+	case "end", "G":
+		return 0, false, true, true
+	}
+	return 0, false, false, false
+}
+
+// WheelMsg is sent to the active page for mouse wheel scrolling.
+type WheelMsg struct{ Delta int }
+
+var navHelp = []Binding{{"↑↓/jk", "move"}, {"PgUp/PgDn", "page"}}
