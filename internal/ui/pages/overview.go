@@ -7,17 +7,84 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/RiadZX/lolstat/internal/analytics"
+	"github.com/RiadZX/lolstat/internal/store"
 	w "github.com/RiadZX/lolstat/internal/ui/widgets"
 )
 
-// Overview is the home screen: profile, headline stats, form, LP and top champions.
-type Overview struct{}
+// Overview is the home screen: profile, headline stats, form, today's
+// session, LP, top champions, recent games, players you keep meeting and
+// insights. Recent games and encounters are lists: ←/→ picks one, Enter opens.
+type Overview struct {
+	focus     int // 0 recent games, 1 encounters
+	gameCur   int
+	encCur    int
+	encs      []store.RecentEncounter
+	met       map[int64]int
+	loadedFor int
+	pending   bool
+}
 
-func NewOverview() *Overview { return &Overview{} }
+func NewOverview() *Overview { return &Overview{loadedFor: -1} }
 
-func (p *Overview) Title() string                    { return "Overview" }
-func (p *Overview) Help() []Binding                  { return nil }
-func (p *Overview) Update(tea.Msg, *Context) tea.Cmd { return nil }
+func (p *Overview) Title() string { return "Overview" }
+func (p *Overview) Help() []Binding {
+	what := "open match"
+	if p.focus == 1 {
+		what = "open player"
+	}
+	return []Binding{{"↑↓", "move"}, {"←→", "games / players"}, {"⏎", what}}
+}
+
+type overviewIntelLoaded struct {
+	n    int
+	encs []store.RecentEncounter
+	met  map[int64]int
+}
+
+func (p *Overview) Update(msg tea.Msg, ctx *Context) tea.Cmd {
+	switch m := msg.(type) {
+	case overviewIntelLoaded:
+		p.encs, p.met, p.loadedFor, p.pending = m.encs, m.met, m.n, false
+	case tea.KeyMsg:
+		switch m.String() {
+		case "left", "h":
+			p.focus = 0
+		case "right", "l":
+			p.focus = 1
+		case "enter":
+			if p.focus == 0 && p.gameCur < len(ctx.Games) {
+				return Send(OpenMatch{GameID: ctx.Games[p.gameCur].GameID})
+			}
+			if p.focus == 1 && p.encCur < len(p.encs) {
+				return Send(OpenPlayer{PUUID: p.encs[p.encCur].PUUID})
+			}
+		default:
+			if d, home, end, ok := listKeys(m, 5); ok {
+				if p.focus == 0 {
+					p.gameCur = moveCursor(p.gameCur, len(ctx.Games), d, home, end)
+				} else {
+					p.encCur = moveCursor(p.encCur, len(p.encs), d, home, end)
+				}
+			}
+		}
+	case WheelMsg:
+		if p.focus == 0 {
+			p.gameCur = clampCursor(p.gameCur+m.Delta, len(ctx.Games))
+		} else {
+			p.encCur = clampCursor(p.encCur+m.Delta, len(p.encs))
+		}
+	}
+	if p.loadedFor != len(ctx.AllGames) && !p.pending && ctx.Store != nil {
+		p.pending = true
+		st, n := ctx.Store, len(ctx.AllGames)
+		return func() tea.Msg {
+			encs, _ := st.RecentEncounters(8, 30)
+			met, _ := st.MetBeforeCounts()
+			return overviewIntelLoaded{n: n, encs: encs, met: met}
+		}
+	}
+	return nil
+}
 
 func (p *Overview) View(ctx *Context, width, height int) string {
 	t := ctx.Theme
