@@ -11,7 +11,7 @@
 //	lolstat backup     push a snapshot of the database to the backup repository now
 //	lolstat restore    download the latest snapshot from the backup repository
 //
-// Flags: --demo, --league-dir, --data-dir
+// Flags: --demo, --league-dir, --data-dir, --no-intro
 package main
 
 import (
@@ -53,6 +53,7 @@ func main() {
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "where lolstat keeps its database")
 	backupRepo := fs.String("backup-repo", "", "private git repository for automatic database backups (remembered); \"off\" disables")
 	force := fs.Bool("force", false, "restore: replace an existing database")
+	noIntro := fs.Bool("no-intro", false, "skip the animated intro")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: lolstat [collect|stats|export|query SQL|rebuild|backup|restore] [flags]")
 		fs.PrintDefaults()
@@ -114,7 +115,7 @@ func main() {
 
 	switch cmd {
 	case "dashboard":
-		runDashboard(cfg, st, live, client, repo)
+		runDashboard(cfg, st, live, client, repo, !*noIntro)
 	case "collect":
 		runCollect(cfg, st, live, client, repo)
 	case "backup":
@@ -146,7 +147,7 @@ func main() {
 	}
 }
 
-func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, client collector.ClientSource, repo string) {
+func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, client collector.ClientSource, repo string, intro bool) {
 	ctx := &pages.Context{Store: st, Theme: theme.Default(), Demo: cfg.Demo}
 	ps := []pages.Page{
 		pages.NewOverview(),
@@ -158,11 +159,15 @@ func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, cl
 		pages.NewPlayers(),
 	}
 	var col *collector.Collector
+	var opts []ui.Option
+	if intro {
+		opts = append(opts, ui.WithIntro())
+	}
 	app := ui.New(ctx, ps, func() {
 		if col != nil {
 			col.RequestSync()
 		}
-	})
+	}, opts...)
 	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	col = collector.New(cfg, st, live, client, func(m any) { p.Send(m) })
 

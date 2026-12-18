@@ -29,7 +29,26 @@ type App struct {
 	tabX      [][2]int
 	lastBench time.Time
 	stack     []pages.Page // detail screens open on top of the active tab
+
+	now       func() time.Time // the clock; tests replace it
+	introOn   bool             // play the boot sequence once the size is known
+	introAt   time.Time        // when it started; zero until then
+	introDone bool
+	istats    introStats
+	pal       palette
+	toasts    []toast
+	animating bool // a frame tick is in flight
+	lastLogAt time.Time
 }
+
+// Option configures the app.
+type Option func(*App)
+
+// WithIntro plays the animated boot sequence when the dashboard opens.
+func WithIntro() Option { return func(a *App) { a.introOn = true } }
+
+// withClock replaces the clock (tests).
+func withClock(now func() time.Time) Option { return func(a *App) { a.now = now } }
 
 // top is the screen that receives keys and is drawn.
 func (a *App) top() pages.Page {
@@ -50,8 +69,64 @@ func (a *App) push(p pages.Page) tea.Cmd {
 }
 
 // New builds the app. sync is called when the user asks for a match-history sync.
-func New(ctx *pages.Context, ps []pages.Page, sync func()) *App {
-	return &App{ctx: ctx, pages: ps, sync: sync, autoLive: true}
+func New(ctx *pages.Context, ps []pages.Page, sync func(), opts ...Option) *App {
+	a := &App{ctx: ctx, pages: ps, sync: sync, autoLive: true, now: time.Now}
+	for _, o := range opts {
+		o(a)
+	}
+	return a
+}
+
+// introActive reports whether the boot sequence is on screen.
+func (a *App) introActive() bool {
+	return a.introOn && !a.introDone && !a.introAt.IsZero()
+}
+
+func (a *App) finishIntro() {
+	a.introDone = true
+}
+
+// animate starts the frame clock if something on screen is moving.
+func (a *App) animate() tea.Cmd {
+	if a.animating || !(a.introActive() || len(a.toasts) > 0) {
+		return nil
+	}
+	a.animating = true
+	return frame()
+}
+
+func (a *App) pageIndex(title string) int {
+	for i, p := range a.pages {
+		if p.Title() == title {
+			return i
+		}
+	}
+	return a.active
+}
+
+// switchTab closes detail screens and shows tab i.
+func (a *App) switchTab(i int) tea.Cmd {
+	if i < 0 || i >= len(a.pages) {
+		return nil
+	}
+	a.stack = nil
+	a.active = i
+	return a.pages[i].Update(pages.WheelMsg{}, a.ctx)
+}
+
+func (a *App) doSync() tea.Cmd {
+	if a.sync != nil {
+		a.sync()
+	}
+	a.ctx.Logs = append(a.ctx.Logs, bus.Log{Text: "Sync requested…"})
+	a.lastLogAt = a.now()
+	return a.toast("Sync requested…", false)
+}
+
+func (a *App) cycleFilter() tea.Cmd {
+	a.ctx.Filter = a.ctx.Filter.Next()
+	a.ctx.ApplyFilter()
+	return tea.Batch(a.broadcast(pages.WheelMsg{}), a.toast("Filter: "+a.ctx.Filter.String(), false))
 }
 
 type tickMsg struct{}
@@ -95,7 +170,11 @@ func bench(st *store.Store, gt float64, session int64, champ string) tea.Cmd {
 }
 
 func (a *App) Init() tea.Cmd {
-	return tea.Batch(load(a.ctx.Store), tick(), tea.SetWindowTitle("lolstat"))
+	cmds := []tea.Cmd{load(a.ctx.Store), tick(), tea.SetWindowTitle("lolstat")}
+	if a.introOn {
+		cmds = append(cmds, loadIntroStats(a.ctx.Store))
+	}
+	return tea.Batch(cmds...)
 }
 
 func (a *App) livePage() int {
@@ -122,11 +201,41 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = m.Width, m.Height
+		if a.introOn && !a.introDone {
+			switch {
+			case !introFits(m.Width, m.Height):
+				a.finishIntro() // never squeeze the intro into a small window
+			case a.introAt.IsZero():
+				a.introAt = a.now()
+				return a, a.animate()
+			}
+		}
 		return a, nil
 
 	case tickMsg:
 		a.ctx.Blink = !a.ctx.Blink
 		return a, tick()
+
+	case frameMsg:
+		a.animating = false
+		if a.introActive() && a.now().Sub(a.introAt) >= introLen {
+			a.finishIntro()
+		}
+		a.pruneToasts()
+		return a, a.animate()
+
+	case introStatsMsg:
+		a.istats = introStats(m)
+		return a, nil
+
+	case paletteIndexMsg:
+		a.pal.players, a.pal.matches = m.players, m.matches
+		if a.pal.open {
+			sel := a.pal.sel
+			a.rebuildPalette()
+			a.pal.sel = min(sel, max(0, len(a.pal.hits)-1))
+		}
+		return a, nil
 
 	case dataMsg:
 		a.ctx.AllGames = m.games
@@ -183,7 +292,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(a.ctx.Logs) > 50 {
 			a.ctx.Logs = a.ctx.Logs[1:]
 		}
-		return a, nil
+		a.lastLogAt = a.now()
+		return a, a.toast(m.Text, m.Err)
 
 	case benchMsg:
 		a.ctx.Benchmark = store.Benchmark(m)
@@ -202,6 +312,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.push(pages.NewPlayer(a.ctx, m.PUUID))
 
 	case tea.MouseMsg:
+		if a.introActive() {
+			return a, nil
+		}
+		if a.pal.open {
+			switch m.Button {
+			case tea.MouseButtonWheelUp:
+				a.pal.sel = max(0, a.pal.sel-1)
+			case tea.MouseButtonWheelDown:
+				a.pal.sel = min(max(0, len(a.pal.hits)-1), a.pal.sel+1)
+			}
+			return a, nil
+		}
 		switch {
 		case m.Button == tea.MouseButtonWheelUp:
 			return a, a.top().Update(pages.WheelMsg{Delta: -3}, a.ctx)
@@ -219,15 +341,29 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
-		if a.showHelp {
-			a.showHelp = false
+		if a.introActive() { // any key skips the intro
+			a.finishIntro()
 			return a, nil
+		}
+		if a.pal.open {
+			return a, a.paletteKey(m)
 		}
 		if m.String() == "ctrl+c" {
 			return a, tea.Quit
 		}
+		if m.String() == "ctrl+k" {
+			a.showHelp = false
+			return a, a.openPalette()
+		}
+		if a.showHelp {
+			a.showHelp = false
+			return a, nil
+		}
 		if a.capturing() {
 			return a, a.top().Update(m, a.ctx)
+		}
+		if m.String() == ":" {
+			return a, a.openPalette()
 		}
 		if len(a.stack) > 0 && (m.String() == "esc" || m.String() == "backspace") {
 			a.stack = a.stack[:len(a.stack)-1]
@@ -245,18 +381,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.active = (a.active - 1 + len(a.pages)) % len(a.pages)
 			return a, a.pages[a.active].Update(pages.WheelMsg{}, a.ctx)
 		case "f":
-			a.ctx.Filter = a.ctx.Filter.Next()
-			a.ctx.ApplyFilter()
-			return a, a.broadcast(pages.WheelMsg{})
+			return a, a.cycleFilter()
 		case "r":
-			if a.sync != nil {
-				a.sync()
-			}
-			a.ctx.Logs = append(a.ctx.Logs, bus.Log{Text: "Sync requested…"})
-			return a, nil
+			return a, a.doSync()
 		case "a":
 			a.autoLive = !a.autoLive
-			return a, nil
+			return a, a.toast("Auto-switch to Live "+onOff(a.autoLive), false)
 		case "?":
 			a.showHelp = true
 			return a, nil
@@ -274,120 +404,65 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, a.broadcast(msg)
 }
 
-func (a *App) View() string {
-	if a.width == 0 {
-		return "starting…"
-	}
-	t := a.ctx.Theme
-	if a.width < 90 || a.height < 26 {
-		return w.Center(t.Warn.Render("lolstat needs at least 90×26 — make the window bigger"), a.width)
-	}
-	header := a.header()
-	footer := a.footer()
-	bodyH := a.height - 2
-	var body string
-	if a.showHelp {
-		body = a.help(a.width, bodyH)
-	} else {
-		body = a.top().View(a.ctx, a.width, bodyH)
-	}
-	body = w.Block(body, a.width, bodyH)
-	return header + "\n" + body + "\n" + footer
-}
-
-func (a *App) header() string {
-	t := a.ctx.Theme
-	logo := t.Logo.Render(" ◆ LOLSTAT ")
-	x := w.Width(logo)
-	a.tabX = a.tabX[:0]
-	var tabs strings.Builder
-	for i, p := range a.pages {
-		label := itoa(i+1) + " " + p.Title()
-		if p.Title() == "Live" && a.ctx.Live != nil {
-			dot := "●"
-			if !a.ctx.Blink {
-				dot = "○"
-			}
-			label += " " + dot
-		}
-		var s string
-		if i == a.active {
-			s = t.TabActive.Render(label)
-		} else {
-			s = t.TabIdle.Render(label)
-		}
-		a.tabX = append(a.tabX, [2]int{x, x + w.Width(s)})
-		x += w.Width(s)
-		tabs.WriteString(s)
-	}
-	var right string
-	c := a.ctx.Client
-	switch {
-	case a.ctx.Demo:
-		right = t.Warn.Render("DEMO ") + t.Accent.Render("● "+c.Summoner.RiotID())
-	case c.Connected:
-		right = t.Win.Render("● ") + t.Value.Render(c.Summoner.RiotID())
-	default:
-		right = t.Faint.Render("○ client offline")
-	}
-	right += " "
-	left := logo + tabs.String()
-	gap := a.width - w.Width(left) - w.Width(right)
-	if gap < 1 {
-		return w.Fit(left, a.width)
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
-func (a *App) footer() string {
-	t := a.ctx.Theme
-	keys := []pages.Binding{{Key: "tab/1-" + itoa(len(a.pages)), Desc: "switch"}, {Key: "f", Desc: a.ctx.Filter.String()}, {Key: "r", Desc: "sync"}, {Key: "?", Desc: "help"}, {Key: "q", Desc: "quit"}}
-	if len(a.stack) > 0 {
-		keys = []pages.Binding{{Key: "esc", Desc: "back"}, {Key: "?", Desc: "help"}}
-	}
-	keys = append(keys, a.top().Help()...)
-	var parts []string
-	for _, k := range keys {
-		parts = append(parts, t.Key.Render(k.Key)+" "+t.KeyDesc.Render(k.Desc))
-	}
-	left := " " + strings.Join(parts, t.Faint.Render(" · "))
-	right := ""
-	if n := len(a.ctx.Logs); n > 0 {
-		l := a.ctx.Logs[n-1]
-		st := t.Faint
-		if l.Err {
-			st = t.LossS
-		}
-		right = st.Render(l.Text) + " "
-	}
-	space := a.width - w.Width(left)
-	if space < 10 {
-		return w.Fit(left, a.width)
-	}
-	return left + w.FitRight(w.Fit(right, min(space, w.Width(right))), space)
-}
-
 func (a *App) help(width, height int) string {
 	t := a.ctx.Theme
-	row := func(k, d string) string { return w.Fit(t.Key.Render(k), 14) + t.KeyDesc.Render(d) }
-	lines := []string{
-		t.Big.Render("Keys"), "",
-		row("tab / →", "next page"), row("shift+tab / ←", "previous page"), row("1 … 6", "jump to a page"),
-		row("click a tab", "jump to it"), row("mouse wheel", "scroll lists"),
-		row("f", "cycle queue filter (all, solo, flex, normal, ARAM, other)"),
-		row("r", "sync match history from the League client now"),
-		row("a", "auto-switch to Live when a game starts: "+onOff(a.autoLive)),
-		row("?", "toggle this help"), row("q / ctrl+c", "quit"), "",
-		t.Big.Render("On this page"), "",
+	iw, _ := w.Inner(width, height)
+	colW := iw / 2
+	row := func(k, d string) string { return w.Fit(t.Key.Render(k), 17) + t.KeyDesc.Render(d) }
+	left := []string{
+		t.Big.Render("Navigate"), "",
+		row("ctrl+k  or  :", "command palette"),
+		row("tab / shift+tab", "next / previous page"),
+		row("1 … "+itoa(len(a.pages)), "jump to a page"),
+		row("enter", "open the selected row"),
+		row("esc / backspace", "back out of details"),
+		row("click a tab", "jump to it"),
+		row("mouse wheel", "scroll lists"),
 	}
+	right := []string{
+		t.Big.Render("Act"), "",
+		row("f", "queue filter: "+a.ctx.Filter.String()),
+		row("r", "sync match history now"),
+		row("a", "auto-switch to Live: "+onOff(a.autoLive)),
+		row("?", "toggle this help"),
+		row("q / ctrl+c", "quit"),
+	}
+	pal := []string{
+		t.Big.Render("In the palette"), "",
+		row("type", "fuzzy search everything"),
+		row("↑↓ / tab", "move the selection"),
+		row("enter", "open it"),
+		row("esc", "clear, then close"),
+	}
+	var here []string
 	for _, b := range a.top().Help() {
-		lines = append(lines, row(b.Key, b.Desc))
+		here = append(here, row(b.Key, b.Desc))
 	}
+	if len(here) > 0 {
+		here = append([]string{t.Big.Render("On this screen"), ""}, here...)
+	}
+	two := func(l, r []string) []string {
+		var out []string
+		for i := 0; i < max(len(l), len(r)); i++ {
+			var a, b string
+			if i < len(l) {
+				a = l[i]
+			}
+			if i < len(r) {
+				b = r[i]
+			}
+			out = append(out, w.Fit(a, colW)+w.Fit(b, iw-colW))
+		}
+		return out
+	}
+	lines := two(left, right)
+	lines = append(lines, "")
+	lines = append(lines, two(pal, here)...)
 	c := a.ctx.Counts
-	lines = append(lines, "", t.Big.Render("Your data"), "",
-		t.Label.Render("Games ")+t.Value.Render(itoa(c.Games))+t.Label.Render("  ·  live games watched ")+t.Value.Render(itoa(c.Sessions))+
-			t.Label.Render("  ·  snapshots ")+t.Value.Render(itoa(c.Snapshots))+t.Label.Render("  ·  events ")+t.Value.Render(itoa(c.Events))+
-			t.Label.Render("  ·  network logs ")+t.Value.Render(itoa(c.NetGames))+t.Label.Render("  ·  rank changes ")+t.Value.Render(itoa(c.RankPoints)),
+	lines = append(lines, "", t.Big.Render("Your data"),
+		t.Label.Render("games ")+t.Value.Render(itoa(c.Games))+t.Label.Render(" · live games ")+t.Value.Render(itoa(c.Sessions))+
+			t.Label.Render(" · snapshots ")+t.Value.Render(itoa(c.Snapshots))+t.Label.Render(" · events ")+t.Value.Render(itoa(c.Events))+
+			t.Label.Render(" · network logs ")+t.Value.Render(itoa(c.NetGames))+t.Label.Render(" · rank changes ")+t.Value.Render(itoa(c.RankPoints)),
 		"", t.Faint.Render("press any key to close"))
 	return w.Panel(t, "Help", strings.Join(lines, "\n"), width, height, true)
 }
