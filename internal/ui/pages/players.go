@@ -392,10 +392,10 @@ func (p *Players) buildTable(ctx *Context, iw int) {
 			return w.C(itoa(r.Games), st)
 		}, 0},
 		{w.Column{Title: "WITH", Width: 5, Right: true}, func(r store.PlayerRow) w.Cell {
-			return w.C(record(r.WinsWith, r.GamesWith), lipgloss.NewStyle().Foreground(recordColor(t, r.WinsWith, r.GamesWith)))
+			return w.C(recordWL(r.WinsWith, r.GamesWith), lipgloss.NewStyle().Foreground(recordColor(t, r.WinsWith, r.GamesWith)))
 		}, 0},
 		{w.Column{Title: "VS", Width: 5, Right: true}, func(r store.PlayerRow) w.Cell {
-			return w.C(record(r.WinsAgainst, r.GamesAgainst), lipgloss.NewStyle().Foreground(recordColor(t, r.WinsAgainst, r.GamesAgainst)))
+			return w.C(recordWL(r.WinsAgainst, r.GamesAgainst), lipgloss.NewStyle().Foreground(recordColor(t, r.WinsAgainst, r.GamesAgainst)))
 		}, 0},
 		{w.Column{Title: "THREAT", Width: 6}, func(r store.PlayerRow) w.Cell {
 			n := threat(r)
@@ -603,8 +603,8 @@ func (p *Players) subjectCard(ctx *Context, r store.PlayerRow, iw int) []string 
 		head + strings.Repeat(" ", gap) + right,
 		w.Fit(t.Faint.Render(cls.Note), iw),
 		w.Fit(label(t, "FIRST CONTACT ")+t.Value.Render(dateShort(r.FirstMet))+label(t, "   LAST SEEN ")+t.Value.Render(ago(r.LastMet)+" ago"), iw),
-		w.Fit(label(t, "WITH ")+lipgloss.NewStyle().Foreground(recordColor(t, r.WinsWith, r.GamesWith)).Bold(true).Render(record(r.WinsWith, r.GamesWith))+
-			label(t, "   VS ")+lipgloss.NewStyle().Foreground(recordColor(t, r.WinsAgainst, r.GamesAgainst)).Bold(true).Render(record(r.WinsAgainst, r.GamesAgainst))+
+		w.Fit(label(t, "WITH ")+lipgloss.NewStyle().Foreground(recordColor(t, r.WinsWith, r.GamesWith)).Bold(true).Render(recordWL(r.WinsWith, r.GamesWith))+
+			label(t, "   VS ")+lipgloss.NewStyle().Foreground(recordColor(t, r.WinsAgainst, r.GamesAgainst)).Bold(true).Render(recordWL(r.WinsAgainst, r.GamesAgainst))+
 			label(t, "   THREAT ")+lipgloss.NewStyle().Foreground(threatColor(t, n)).Render(threatMeter(n)), iw),
 		w.Fit(label(t, "PLAYS ")+t.Label.Render(champList(r.Champs, 4)), iw),
 		"",

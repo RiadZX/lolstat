@@ -9,6 +9,7 @@ import (
 
 	"github.com/RiadZX/lolstat/internal/source/liveclient"
 	"github.com/RiadZX/lolstat/internal/source/netlog"
+	"github.com/RiadZX/lolstat/internal/store"
 	w "github.com/RiadZX/lolstat/internal/ui/widgets"
 )
 
@@ -16,6 +17,16 @@ import (
 // against your own history, the kill feed and your ping.
 type Live struct {
 	chart int // which chart is shown in the trend panel
+
+	// players met in earlier games, looked up once per live session
+	intel    map[string]store.Intel // by Riot ID as the live API reports it
+	intelFor int64                  // session the lookup belongs to
+	pending  bool
+}
+
+type liveIntelLoaded struct {
+	session int64
+	intel   map[string]store.Intel
 }
 
 func NewLive() *Live { return &Live{} }
@@ -28,10 +39,39 @@ func (p *Live) Help() []Binding {
 var liveCharts = []string{"CS", "Gold lead (items)", "Your gold"}
 
 func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
-	if k, ok := msg.(tea.KeyMsg); ok && k.String() == "c" {
-		p.chart = (p.chart + 1) % len(liveCharts)
+	switch m := msg.(type) {
+	case tea.KeyMsg:
+		if m.String() == "c" {
+			p.chart = (p.chart + 1) % len(liveCharts)
+		}
+	case liveIntelLoaded:
+		p.intel, p.intelFor, p.pending = m.intel, m.session, false
 	}
-	return nil
+	if ctx.Live == nil || ctx.Live.Data == nil || ctx.Store == nil || p.pending {
+		return nil
+	}
+	sess := ctx.Live.SessionID
+	if p.intel != nil && p.intelFor == sess {
+		return nil
+	}
+	var ids []string
+	for _, pl := range ctx.Live.Data.AllPlayers {
+		if pl.RiotID != "" {
+			ids = append(ids, pl.RiotID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	p.pending = true
+	st := ctx.Store
+	return func() tea.Msg {
+		in, _ := st.LiveIntel(ids)
+		if in == nil {
+			in = map[string]store.Intel{}
+		}
+		return liveIntelLoaded{session: sess, intel: in}
+	}
 }
 
 func (p *Live) View(ctx *Context, width, height int) string {
@@ -93,7 +133,11 @@ func (p *Live) View(ctx *Context, width, height int) string {
 		sort.SliceStable(players, func(i, j int) bool { return posRank(players[i].Position) < posRank(players[j].Position) })
 		for _, pl := range players {
 			isMe := me != nil && pl.RiotID == me.RiotID && pl.SummonerName == me.SummonerName
-			sb = append(sb, playerLine(ctx, pl, isMe, maxGold, sw))
+			badge := ""
+			if in, ok := p.intel[pl.RiotID]; ok && !isMe && p.intelFor == ctx.Live.SessionID {
+				badge = metBadge(t, in.Games)
+			}
+			sb = append(sb, w.Fit(playerLine(ctx, pl, isMe, maxGold, sw-5), sw-5)+" "+w.FitRight(badge, 4))
 		}
 	}
 	scoreboard := w.Panel(t, "Scoreboard", strings.Join(sb, "\n"), cols[0], top, false)

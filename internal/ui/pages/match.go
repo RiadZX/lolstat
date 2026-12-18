@@ -857,13 +857,6 @@ func signedK(v float64) string {
 
 func tsStr(ms int64) string { return mmss(float64(ms) / 1000) }
 
-// seg is a run of text in one style; cells are built from segments so a
-// selected row can get a background without fighting embedded colour codes.
-type seg struct {
-	s  string
-	st lipgloss.Style
-}
-
 type cell struct {
 	w     int
 	right bool

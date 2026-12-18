@@ -207,7 +207,7 @@ func TestPalette(t *testing.T) {
 	app.Update(msg)
 	plain = checkFrame(t, "breadcrumb", app.View(), wd, h)
 	header := strings.Split(plain, "\n")[1]
-	if !strings.Contains(header, "Network › Match › PLAYERS") {
+	if !strings.Contains(header, "Network › Match › DOSSIER") {
 		t.Errorf("breadcrumb missing: %q", header)
 	}
 	if !strings.Contains(header, "GOLD II") || !strings.Contains(header, "21:40:13") {

@@ -183,7 +183,7 @@ func (p *Dossier) header(ctx *Context, width, h int) string {
 		left += "   " + lipgloss.NewStyle().Foreground(cls.Color).Bold(true).Render("▌"+cls.Label) + t.Faint.Render("  "+cls.Note)
 	}
 	rec := func(l string, wins, games int) string {
-		return t.Faint.Render(l+" ") + lipgloss.NewStyle().Foreground(recordColor(t, wins, games)).Bold(true).Render(record(wins, games)) + "   "
+		return t.Faint.Render(l+" ") + lipgloss.NewStyle().Foreground(recordColor(t, wins, games)).Bold(true).Render(recordWL(wins, games)) + "   "
 	}
 	right := t.Faint.Render("THREAT ") + lipgloss.NewStyle().Foreground(threatColor(t, n)).Render(threatMeter(n))
 	if full := rec("WITH", r.WinsWith, r.GamesWith) + rec("VS", r.WinsAgainst, r.GamesAgainst) + right; w.Width(left)+w.Width(full)+2 <= iw {
@@ -266,7 +266,7 @@ func (p *Dossier) relationPanel(ctx *Context, width, h int) string {
 			return field(t, l, t.Faint.Render("0   never"), 9)
 		}
 		return field(t, l, t.Value.Render(w.FitRight(itoa(games), 3))+" "+meter(t, wr(wins, games), barW, c)+" "+
-			lipgloss.NewStyle().Foreground(recordColor(t, wins, games)).Bold(true).Render(w.Fit(record(wins, games), 5))+
+			lipgloss.NewStyle().Foreground(recordColor(t, wins, games)).Bold(true).Render(w.Fit(recordWL(wins, games), 5))+
 			t.Faint.Render(pct(wr(wins, games))), 9)
 	}
 	lines := []string{

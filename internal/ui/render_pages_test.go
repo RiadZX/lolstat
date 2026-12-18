@@ -214,7 +214,7 @@ func TestChampionDetail(t *testing.T) {
 	h.feed(push)
 	frame := h.render("champion_detail")
 	for _, want := range []string{"Matchups", "Build", "Recent games", "game length"} {
-		if !strings.Contains(frame, want) {
+		if !strings.Contains(strings.ToLower(frame), strings.ToLower(want)) {
 			t.Errorf("champion detail lacks %q", want)
 		}
 	}

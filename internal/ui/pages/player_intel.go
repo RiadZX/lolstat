@@ -67,7 +67,7 @@ func classify(t *theme.Theme, p store.PlayerRow) intelTag {
 	}
 	switch {
 	case p.GamesWith >= 3 && p.GamesAgainst == 0:
-		return intelTag{"DUO-LIKE", t.Purple, "always on your team: " + itoa(p.GamesWith) + " games, " + record(p.WinsWith, p.GamesWith)}
+		return intelTag{"DUO-LIKE", t.Purple, "always on your team: " + itoa(p.GamesWith) + " games, " + recordWL(p.WinsWith, p.GamesWith)}
 	case best.score >= strong:
 		return best.tag
 	case p.GamesAgainst >= 1 && p.GamesWith >= 1 && p.Games >= 3:
@@ -110,7 +110,7 @@ func threatColor(t *theme.Theme, n int) lipgloss.Color {
 func threatMeter(n int) string { return strings.Repeat("▰", n) + strings.Repeat("▱", 5-n) }
 
 // record formats a W-L pair; "—" when no games.
-func record(wins, games int) string {
+func recordWL(wins, games int) string {
 	if games == 0 {
 		return "—"
 	}
