@@ -33,7 +33,9 @@ type Table struct {
 	Cols   []Column
 	Rows   [][]Cell
 	Cursor int
-	offset int
+	// NoZebra turns off the alternating row tint.
+	NoZebra bool
+	offset  int
 }
 
 func (t *Table) Move(d int) {
@@ -85,9 +87,17 @@ func (t *Table) SelectedIn(n int) int {
 	return t.Cursor
 }
 
-// View renders the table into w×h cells, header included.
+// View renders the table into w×h cells, header included: a dim uppercase
+// caption row, a hairline rule, then zebra-striped rows. The cursor row gets a
+// highlight bar with a ▌ accent marker in the left gutter (a dim marker when
+// the table is not focused). Every line is exactly w wide.
 func (t *Table) View(th *theme.Theme, w, h int, focused bool) string {
 	t.clamp()
+	gutterW := 1
+	if w < 8 {
+		gutterW = 0
+	}
+	cw := w - gutterW
 	widths := make([]int, len(t.Cols))
 	fixed, flex := 0, -1
 	for i, c := range t.Cols {
@@ -99,24 +109,26 @@ func (t *Table) View(th *theme.Theme, w, h int, focused bool) string {
 		fixed += c.Width + 1
 	}
 	if flex >= 0 {
-		widths[flex] = max(3, w-fixed-1)
+		widths[flex] = max(3, cw-fixed-1)
 	}
-	head := lipgloss.NewStyle().Foreground(th.Gold).Bold(true)
+	head := th.Caption
 	var hb strings.Builder
+	hb.WriteString(strings.Repeat(" ", gutterW))
 	for i, c := range t.Cols {
 		if i > 0 {
 			hb.WriteString(" ")
 		}
+		title := strings.ToUpper(c.Title)
 		if c.Right {
-			hb.WriteString(head.Render(FitRight(c.Title, widths[i])))
+			hb.WriteString(head.Render(FitRight(title, widths[i])))
 		} else {
-			hb.WriteString(head.Render(Fit(c.Title, widths[i])))
+			hb.WriteString(head.Render(Fit(title, widths[i])))
 		}
 	}
-	lines := []string{Fit(hb.String(), w), th.Faint.Render(strings.Repeat("─", w))}
+	lines := []string{Fit(hb.String(), w), theme.Fg(th.Hairline).Render(strings.Repeat("─", max(0, w)))}
 	body := h - 2
 	if body < 1 {
-		return strings.Join(lines[:min(len(lines), h)], "\n")
+		return Block(strings.Join(lines[:min(len(lines), max(0, h))], "\n"), w, h)
 	}
 	if t.Cursor < t.offset {
 		t.offset = t.Cursor
@@ -128,11 +140,35 @@ func (t *Table) View(th *theme.Theme, w, h int, focused bool) string {
 		t.offset = max(0, len(t.Rows)-body)
 	}
 	if len(t.Rows) == 0 {
-		lines = append(lines, th.Faint.Render("  nothing here yet"))
+		lines = append(lines, "", Center(th.Faint.Render("── nothing here yet ──"), w))
 	}
 	for r := t.offset; r < len(t.Rows) && r < t.offset+body; r++ {
-		sel := r == t.Cursor && focused
+		cur := r == t.Cursor
+		sel := cur && focused
+		var bg lipgloss.Color
+		switch {
+		case sel:
+			bg = th.Sel
+		case r%2 == 1 && !t.NoZebra:
+			bg = th.Surface
+		}
+		paint := func(st lipgloss.Style) lipgloss.Style {
+			if bg != "" {
+				return st.Background(bg)
+			}
+			return st
+		}
 		var rb strings.Builder
+		if gutterW > 0 {
+			switch {
+			case sel:
+				rb.WriteString(paint(theme.Fg(th.Primary)).Render("▌"))
+			case cur && len(t.Rows) > 1:
+				rb.WriteString(paint(theme.Fg(th.Dim)).Render("▏"))
+			default:
+				rb.WriteString(paint(lipgloss.NewStyle()).Render(" "))
+			}
+		}
 		for i, c := range t.Cols {
 			cell := Cell{}
 			if i < len(t.Rows[r]) {
@@ -140,24 +176,17 @@ func (t *Table) View(th *theme.Theme, w, h int, focused bool) string {
 			}
 			st := cell.Style
 			if sel {
-				st = st.Background(th.Sel)
+				st = st.Bold(true)
 			}
 			txt := plainFit(cell.Text, widths[i], c.Right)
 			if i > 0 {
-				sp := " "
-				if sel {
-					sp = lipgloss.NewStyle().Background(th.Sel).Render(" ")
-				}
-				rb.WriteString(sp)
+				rb.WriteString(paint(lipgloss.NewStyle()).Render(" "))
 			}
-			rb.WriteString(st.Render(txt))
+			rb.WriteString(paint(st).Render(txt))
 		}
 		line := rb.String()
-		if sel {
-			pad := w - Width(line)
-			if pad > 0 {
-				line += lipgloss.NewStyle().Background(th.Sel).Render(strings.Repeat(" ", pad))
-			}
+		if pad := w - Width(line); pad > 0 {
+			line += paint(lipgloss.NewStyle()).Render(strings.Repeat(" ", pad))
 		}
 		lines = append(lines, Fit(line, w))
 	}
