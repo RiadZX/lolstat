@@ -23,14 +23,29 @@ func NewChampions() *Champions { return &Champions{} }
 
 func (p *Champions) Title() string { return "Champions" }
 func (p *Champions) Help() []Binding {
-	return append(navHelp, Binding{"s", "sort: " + p.sort.Next().String()})
+	return append([]Binding{{"⏎", "deep dive"}, {"s", "sort: " + p.sort.Next().String()}}, navHelp...)
 }
 
 func (p *Champions) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 	switch m := msg.(type) {
 	case tea.KeyMsg:
-		if m.String() == "s" {
+		switch m.String() {
+		case "s":
 			p.sort = p.sort.Next()
+			return nil
+		case "enter":
+			p.stats = analytics.ByChampion(ctx.Games, p.sort)
+			if i := p.table.SelectedIn(len(p.stats)); i >= 0 {
+				name := p.stats[i].Champion
+				id := 0
+				for _, g := range ctx.Games {
+					if g.Champion == name {
+						id = g.ChampionID
+						break
+					}
+				}
+				return Send(Push{Page: NewChampionDetail(name, id)})
+			}
 			return nil
 		}
 		if d, home, end, ok := listKeys(m, max(1, p.page)); ok {
@@ -97,8 +112,9 @@ func (p *Champions) detail(ctx *Context, width, height int) string {
 	all := analytics.Summarize(ctx.Games, 0)
 	iw, ih := w.Inner(width, height)
 	lw := 10
+	hint := t.Key.Render("⏎") + t.Faint.Render(" deep dive")
 	lines := []string{
-		t.Big.Render(c.Champion) + t.Label.Render("  "+itoa(c.Games)+" games · ") + t.Win.Render(itoa(c.Wins)+"W ") + t.LossS.Render(itoa(c.Losses)+"L"),
+		w.Fit(t.Big.Render(c.Champion)+t.Label.Render("  "+itoa(c.Games)+" games · ")+t.Win.Render(itoa(c.Wins)+"W ")+t.LossS.Render(itoa(c.Losses)+"L"), iw-w.Width(hint)) + hint,
 		t.Label.Render("Form  ") + formDots(t, c.Form),
 		"",
 		kv(t, "Win rate", lipgloss.NewStyle().Foreground(wrColor(t, c.WinRate, c.Games)).Bold(true).Render(w.Fit(pct(c.WinRate), 7))+delta(t, (c.WinRate-all.WinRate)*100, 0, false)+t.Faint.Render(" vs you"), lw),
