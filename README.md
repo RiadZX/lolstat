@@ -41,6 +41,279 @@ re-read in new ways later. See [docs/DATA.md](docs/DATA.md) for the model
 and example queries (players you keep meeting, win rate per enemy champion,
 gold difference at 10 minutes, whether lag costs you games).
 
+### How data flows
+
+Everything is stored as received first, then parsed into tables, so the
+tables can be rebuilt from the raw data at any time.
+
+```mermaid
+flowchart LR
+    subgraph SRC["Sources (local only)"]
+        LCU["League client API<br/>(LCU)"]
+        LIVE["Live game API<br/>:2999"]
+        NET["League network logs<br/>*_netstats.csv"]
+    end
+
+    subgraph L1["Layer 1 · raw"]
+        RAW[("raw_document<br/>every payload as received<br/>append-only, deduped by SHA-256")]
+    end
+
+    subgraph L2["Layer 2 · entities"]
+        ID["Identity<br/>account · player · player_alias"]
+        MATCH["Matches<br/>match · match_team · match_ban<br/>match_participant"]
+        TL["Timelines<br/>timeline_frame · timeline_event"]
+        CS["Champion select<br/>champ_select · champ_select_action<br/>champ_select_member"]
+        LV["Live observation<br/>live_sessions · live_player<br/>live_player_snapshot · snapshots · events"]
+        OWN["Dashboard<br/>games · rank_history · names"]
+        NETT["Network<br/>net_sessions · net_samples"]
+    end
+
+    subgraph L3["Layer 3 · views"]
+        V1["v_player_name"]
+        V2["v_my_participation"]
+        V3["v_encounter"]
+        V4["v_player_relationship"]
+        V5["v_live_player_identity"]
+    end
+
+    LCU --> RAW
+    LIVE --> RAW
+    RAW -- "ingest<br/>(lolstat rebuild re-runs it)" --> MATCH & TL & CS & ID
+    LCU --> OWN
+    LIVE --> LV
+    NET --> NETT
+
+    ID --> V1
+    MATCH --> V2 & V3
+    V3 --> V4
+    V1 --> V4
+    LV --> V5
+    MATCH --> V5
+```
+
+### The full ontology
+
+Every table and how they link. Solid lines are foreign keys; dotted lines are
+looser links (parsed from, or matched by game id). Players are identified by
+their permanent PUUID, so name changes never split a player's history.
+
+```mermaid
+erDiagram
+    raw_document {
+        int id PK
+        text source "lcu.match, lcu.timeline, live.allgamedata, ..."
+        text key "usually the game id"
+        int fetched_at
+        text sha256
+        text body "payload as received"
+    }
+    account {
+        text puuid PK "the user's own accounts"
+    }
+    player {
+        text puuid PK "permanent Riot account id"
+        text platform
+        int profile_icon
+        int first_seen
+        int last_seen
+    }
+    player_alias {
+        text puuid PK, FK
+        text game_name PK
+        text tag_line PK
+        int first_seen
+        int last_seen
+    }
+    match {
+        text match_id PK "EUW1_123..."
+        int game_id UK
+        int queue_id
+        int map_id
+        text patch
+        int created_at
+        int duration_s
+    }
+    match_team {
+        text match_id PK, FK
+        int team_id PK "100 blue, 200 red"
+        bool win
+        bool first_blood
+        bool first_tower
+        int dragon_kills
+        int baron_kills
+    }
+    match_ban {
+        text match_id PK, FK
+        int team_id PK, FK
+        int pick_turn PK
+        int champion_id
+    }
+    match_participant {
+        text match_id PK, FK
+        int participant_id PK "1-10"
+        text puuid FK
+        int team_id FK
+        int champion_id
+        text lane
+        text role
+        int kills
+        int deaths
+        int assists
+        int cs_minions
+        int cs_jungle
+        int gold_earned
+        int dmg_to_champions
+        int vision_score
+        json items
+        json perks
+        json stats "complete stats object, ~30 more columns"
+    }
+    timeline_frame {
+        text match_id PK, FK
+        int minute PK
+        int participant_id PK, FK
+        int level
+        int xp
+        int total_gold
+        int cs_minions
+        int cs_jungle
+        int x "map position"
+        int y
+    }
+    timeline_event {
+        text match_id PK, FK
+        int seq PK
+        int ts_ms
+        text type "CHAMPION_KILL, ITEM_PURCHASED, ..."
+        int participant_id FK
+        int killer_id FK
+        int victim_id FK
+        int item_id
+        int x
+        int y
+        json detail "full event"
+    }
+    champ_select {
+        int game_id PK, FK
+        int my_cell
+        int raw_id FK
+    }
+    champ_select_action {
+        int game_id PK, FK
+        int action_id PK
+        int turn
+        int actor_cell
+        text type "ban or pick"
+        int champion_id
+    }
+    champ_select_member {
+        int game_id PK, FK
+        int cell_id PK
+        int champion_id
+        text position
+        text puuid FK "only if the client shows it"
+    }
+    live_sessions {
+        int id PK
+        int started_at
+        text champion
+        int game_id FK
+    }
+    live_player {
+        int session_id PK, FK
+        int slot PK
+        text riot_id
+        text champion
+        text team
+        text position
+        int keystone_id
+    }
+    live_player_snapshot {
+        int session_id PK, FK
+        real game_time PK "every 5 s"
+        int slot PK, FK
+        int level
+        int kills
+        int cs
+        int item_gold
+        json items
+        bool is_dead
+    }
+    snapshots {
+        int session_id PK, FK
+        real game_time PK
+        real gold
+        int cs
+        int team_item_gold
+    }
+    events {
+        int session_id PK, FK
+        int event_id PK
+        text name
+        text killer
+        text victim
+    }
+    games {
+        int game_id PK, FK
+        int champion_id
+        bool win
+        int kills
+        int deaths
+        int cs
+    }
+    rank_history {
+        int ts PK
+        text queue PK
+        text tier
+        int lp
+    }
+    net_sessions {
+        text folder PK
+        int started_at
+        real rtt_avg
+        real rtt_max
+        int lost
+        int spikes
+    }
+    net_samples {
+        text folder PK, FK
+        real game_time PK
+        real rtt
+        real jitter
+    }
+    names {
+        text kind PK "champion, item, spell, perk, queue, map"
+        int id PK
+        text name
+    }
+
+    raw_document ||..o{ match : "parsed into"
+    raw_document ||..o{ timeline_frame : "parsed into"
+    raw_document ||--o| champ_select : "raw_id"
+    account |o--|| player : "is"
+    player ||--|{ player_alias : "known as"
+    player ||--o{ match_participant : "plays as"
+    match ||--|{ match_team : "has"
+    match ||--|{ match_participant : "has"
+    match_team ||--o{ match_ban : "bans"
+    match_team ||--|{ match_participant : "fields"
+    match_participant ||--o{ timeline_frame : "every minute"
+    match ||--o{ timeline_event : "has"
+    match_participant ||--o{ timeline_event : "acts in"
+    match ||--o| champ_select : "drafted in"
+    champ_select ||--|{ champ_select_action : "has"
+    champ_select ||--|{ champ_select_member : "has"
+    champ_select_member }o..o| player : "if visible"
+    live_sessions }o..o| match : "game_id"
+    live_sessions ||--|{ live_player : "watched"
+    live_player ||--o{ live_player_snapshot : "every 5 s"
+    live_sessions ||--o{ snapshots : "has"
+    live_sessions ||--o{ events : "has"
+    games |o..|| match : "game_id"
+    net_sessions ||--|{ net_samples : "has"
+    names ||..o{ match_participant : "names ids"
+```
+
 ## Backups
 
 The database is never part of this repository. To keep it in sync with a
