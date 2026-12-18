@@ -1,5 +1,7 @@
 # lolstat
 
+[![Certified AI Slop Pro Max](https://narusenia.github.io/ai-slop-badge/badges/ai-slop-deluxe-clean.svg)](https://narusenia.github.io/ai-slop-badge/)
+
 A terminal dashboard for League of Legends, made for a second screen. It records
 every game it sees into a local SQLite database, so the more you play, the more it
 can show: trends, per-champion stats, live benchmarks against your own history,
