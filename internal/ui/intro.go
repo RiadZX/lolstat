@@ -269,7 +269,7 @@ func drawHUD(c *canvas, t float64, el time.Duration) {
 	timer := " BOOT " + strconv.FormatInt(ms/1000, 10) + "." + pad3(ms%1000) + "s "
 	c.text(c.w-13-len(timer), 0, timer, lab, false)
 	c.text(13, c.h-1, " SECTOR · SUMMONER'S RIFT ", lab, false)
-	right := " LOCAL · ENCRYPTED AT REST "
+	right := " LOCAL APIS · NO KEY NEEDED "
 	c.text(c.w-13-len([]rune(right)), c.h-1, right, lab, false)
 	// a blinking status pip next to the title
 	if int(t*4)%2 == 0 {

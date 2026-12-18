@@ -2,6 +2,10 @@
 
 [![Certified AI Slop Pro Max](https://narusenia.github.io/ai-slop-badge/badges/ai-slop-deluxe-clean.svg)](https://narusenia.github.io/ai-slop-badge/)
 
+![lolstat demo: animated intro, match history, full match drill-down with map and build, player dossiers, command palette, trends](docs/media/demo.gif)
+
+<sub>Recorded with demo data (`lolstat --demo`). Re-record with [VHS](https://github.com/charmbracelet/vhs): `vhs docs/media/demo.tape`.</sub>
+
 A terminal dashboard for League of Legends, made for a second screen. It records
 every game it sees into a local SQLite database, so the more you play, the more it
 can show: trends, per-champion stats, live benchmarks against your own history,
@@ -341,7 +345,9 @@ Demo data is never backed up.
 
 Flags: `--league-dir` (default `C:\Riot Games\League of Legends`), `--data-dir`
 (default `%APPDATA%\lolstat`). The same can be set with `LOLSTAT_LEAGUE_DIR` and
-`LOLSTAT_DATA_DIR`. The terminal must be at least 90×26.
+`LOLSTAT_DATA_DIR`. The terminal must be at least 90×26. If colours look
+washed out (some terminals don't announce truecolor support), set
+`LOLSTAT_TRUECOLOR=1`; `--no-intro` skips the intro.
 
 ## Pages
 

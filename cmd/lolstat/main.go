@@ -19,6 +19,8 @@ import (
 	"encoding/csv"
 	"flag"
 	"fmt"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -148,6 +150,11 @@ func main() {
 }
 
 func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, client collector.ClientSource, repo string, intro bool) {
+	// Some terminals (recorders, ttyd, older consoles) don't announce colour
+	// support, and the dashboard would fall back to 16 colours.
+	if os.Getenv("LOLSTAT_TRUECOLOR") != "" {
+		lipgloss.SetColorProfile(termenv.TrueColor)
+	}
 	ctx := &pages.Context{Store: st, Theme: theme.Default(), Demo: cfg.Demo}
 	ps := []pages.Page{
 		pages.NewOverview(),

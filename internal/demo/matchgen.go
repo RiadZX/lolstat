@@ -3,6 +3,7 @@ package demo
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand"
 	"strconv"
 	"strings"
@@ -143,11 +144,16 @@ func matchDocs(g model.Game) (matchRaw, timelineRaw []byte) {
 	var frames []map[string]any
 	for m := 0; m <= int(mins); m++ {
 		pf := map[string]any{}
+		pos := map[int][2]int{}
+		for pid := 1; pid <= 10; pid++ {
+			x, y := riftPos(rng, pid, m)
+			pos[pid] = [2]int{x, y}
+		}
 		for pid := 1; pid <= 10; pid++ {
 			fm := float64(m)
 			pf[strconv.Itoa(pid)] = map[string]any{"participantId": pid, "level": min(18, 1+m/2), "xp": int(fm * 420),
 				"currentGold": rng.Intn(1500), "totalGold": 500 + int(fm*(330+float64(pid)*8)), "minionsKilled": int(fm * (5 + rng.Float64()*2)),
-				"jungleMinionsKilled": map[bool]int{true: int(fm * 4.5)}[pid%5 == 2], "position": map[string]any{"x": rng.Intn(14800), "y": rng.Intn(14800)}}
+				"jungleMinionsKilled": map[bool]int{true: int(fm * 4.5)}[pid%5 == 2], "position": map[string]any{"x": pos[pid][0], "y": pos[pid][1]}}
 		}
 		var evs []map[string]any
 		ts := m * 60000
@@ -158,9 +164,16 @@ func matchDocs(g model.Game) (matchRaw, timelineRaw []byte) {
 					continue
 				}
 				evs = append(evs, map[string]any{"type": "CHAMPION_KILL", "timestamp": ts + rng.Intn(60000), "killerId": killer, "victimId": victim,
-					"assistingParticipantIds": []int{1 + rng.Intn(10)}, "position": map[string]any{"x": rng.Intn(14800), "y": rng.Intn(14800)}})
+					"assistingParticipantIds": []int{1 + rng.Intn(10)}, "position": map[string]any{"x": clampRift(pos[victim][0] + rng.Intn(900) - 450), "y": clampRift(pos[victim][1] + rng.Intn(900) - 450)}})
 			}
-			evs = append(evs, map[string]any{"type": "ITEM_PURCHASED", "timestamp": ts + rng.Intn(60000), "participantId": 1 + rng.Intn(10), "itemId": 1036 + rng.Intn(5)})
+			if m%4 == 3 { // everyone goes back to shop: next items in build order
+				for pid := 1; pid <= 10; pid++ {
+					for k := 0; k < 2; k++ {
+						it := itemPool[(m/4*2+k+pid)%len(itemPool)]
+						evs = append(evs, map[string]any{"type": "ITEM_PURCHASED", "timestamp": ts + 20000 + k*400 + pid*30, "participantId": pid, "itemId": it.id})
+					}
+				}
+			}
 			evs = append(evs, map[string]any{"type": "WARD_PLACED", "timestamp": ts + rng.Intn(60000), "creatorId": 1 + rng.Intn(10), "wardType": "YELLOW_TRINKET"})
 		}
 		if m <= 18 && m > 0 {
@@ -175,3 +188,71 @@ func matchDocs(g model.Game) (matchRaw, timelineRaw []byte) {
 	timelineRaw, _ = json.Marshal(map[string]any{"frameInterval": 60000, "frames": frames})
 	return matchRaw, timelineRaw
 }
+
+// riftPos places a player on Summoner's Rift (0..14870, origin bottom-left,
+// blue base bottom-left) the way games actually play out: in base at minute 0,
+// in their own lane or jungle during laning, drifting towards mid and the
+// river as the game goes on.
+func riftPos(rng *rand.Rand, pid, minute int) (int, int) {
+	blue := pid <= 5
+	if minute == 0 {
+		if blue {
+			return 600 + rng.Intn(500), 600 + rng.Intn(500)
+		}
+		return 13800 + rng.Intn(500), 13800 + rng.Intn(500)
+	}
+	jitter := func(v, r int) int { return clampRift(v + rng.Intn(2*r+1) - r) }
+	// how far along the lane towards the enemy: blue pushes from 0, red from 1
+	f := 0.42 + rng.Float64()*0.16
+	if minute > 14 {
+		f = 0.3 + rng.Float64()*0.4
+	}
+	if !blue {
+		f = 1 - f
+	}
+	var x, y float64
+	switch (pid - 1) % 5 {
+	case 0: // top: up the left edge, then along the top edge
+		x, y = along(f, [][2]float64{{1500, 3500}, {1600, 13200}, {11300, 13300}})
+	case 1: // jungle: own half, top or bottom side, near the river later
+		side := rng.Intn(2)
+		jx, jy := 3800.0+rng.Float64()*3000, 6500.0+rng.Float64()*2600
+		if side == 1 {
+			jx, jy = 6500.0+rng.Float64()*2600, 3800.0+rng.Float64()*3000
+		}
+		if !blue {
+			jx, jy = 14870-jx, 14870-jy
+		}
+		x, y = jx, jy
+	case 2: // mid: the diagonal
+		x, y = along(f, [][2]float64{{3200, 3200}, {11700, 11700}})
+	default: // bot lane, carry and support together
+		x, y = along(f, [][2]float64{{3500, 1500}, {13300, 1600}, {13400, 11300}})
+	}
+	if minute > 14 && rng.Float64() < 0.4 { // mid game: grouping around mid and the river
+		x, y = 5500+rng.Float64()*4000, 5500+rng.Float64()*4000
+	}
+	return jitter(int(x), 450), jitter(int(y), 450)
+}
+
+// along returns the point at fraction f (0..1) of the way along a polyline.
+func along(f float64, pts [][2]float64) (float64, float64) {
+	var total float64
+	seg := make([]float64, len(pts)-1)
+	for i := range seg {
+		dx, dy := pts[i+1][0]-pts[i][0], pts[i+1][1]-pts[i][1]
+		seg[i] = math.Hypot(dx, dy)
+		total += seg[i]
+	}
+	d := f * total
+	for i, l := range seg {
+		if d <= l || i == len(seg)-1 {
+			t := d / l
+			return pts[i][0] + (pts[i+1][0]-pts[i][0])*t, pts[i][1] + (pts[i+1][1]-pts[i][1])*t
+		}
+		d -= l
+	}
+	return pts[0][0], pts[0][1]
+}
+
+func clampRift(v int) int { return max(200, min(14670, v)) }
