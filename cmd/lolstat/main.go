@@ -88,6 +88,12 @@ func main() {
 		fail(err)
 	}
 	defer st.Close()
+	// Matches stored before positions and remakes were derived get them from their raw documents.
+	if st.NeedsRederive() {
+		if _, _, _, err := ingest.Rebuild(st); err != nil {
+			fmt.Fprintln(os.Stderr, "re-deriving positions:", err)
+		}
+	}
 
 	var live liveclient.Source = liveclient.New()
 	var client collector.ClientSource = lcu.New(cfg.LockfilePath())

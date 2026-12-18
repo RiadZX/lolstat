@@ -154,7 +154,7 @@ func (a *App) rebuildPalette() {
 	}
 
 	champsTab := a.pageIndex("Champions")
-	for _, ch := range analytics.ByChampion(a.ctx.AllGames, analytics.SortGames) {
+	for _, ch := range analytics.ByChampion(analytics.Filter(a.ctx.AllGames, analytics.FilterAll), analytics.SortGames) {
 		add(paletteItem{cat: catChamp, title: ch.Champion,
 			sub: strconv.Itoa(ch.Games) + " games · " + analytics.Pct(ch.WinRate) + " WR · " + strconv.FormatFloat(ch.KDA, 'f', 2, 64) + " KDA",
 			run: func(a *App) tea.Cmd { return a.switchTab(champsTab) }})

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"sort"
 	"time"
 )
@@ -66,7 +67,7 @@ func (s *Store) MatchBriefByGame(gameID int64) (MatchBrief, bool, error) {
 	rows, err := s.db.Query(`SELECT mp.participant_id, mp.team_id, mp.champion_id, COALESCE(n.name,''), COALESCE(mp.puuid,''),
 			COALESCE((SELECT CASE WHEN a.tag_line <> '' THEN a.game_name || '#' || a.tag_line ELSE a.game_name END
 				FROM player_alias a WHERE a.puuid = mp.puuid ORDER BY a.last_seen DESC LIMIT 1), ''),
-			COALESCE(mp.lane,''), COALESCE(mp.role,''), mp.kills, mp.deaths, mp.assists, mp.cs_minions + mp.cs_jungle,
+			`+laneSQL("mp")+`, `+roleSQL("mp")+`, mp.kills, mp.deaths, mp.assists, mp.cs_minions + mp.cs_jungle,
 			mp.gold_earned, mp.dmg_to_champions, mp.vision_score, mp.win,
 			EXISTS(SELECT 1 FROM account ac WHERE ac.puuid = mp.puuid),
 			(SELECT COUNT(*) FROM v_encounter e WHERE e.puuid = mp.puuid AND e.created_at < ?),
@@ -139,7 +140,9 @@ func (s *Store) MetBeforeCounts() (map[int64]int, error) {
 
 // ---- champion deep dive ----
 
-// ItemBuy is one ITEM_PURCHASED event.
+// ItemBuy is one item the user bought in a match. TsMs is the purchase time,
+// or -1 when only the final build is known (the client's match timeline has
+// no purchase events; times exist only for games watched live).
 type ItemBuy struct {
 	ItemID int
 	TsMs   int64
@@ -170,12 +173,14 @@ type ChampMatchRow struct {
 // ChampMatches returns every match the user played on a champion, newest first.
 func (s *Store) ChampMatches(championID int) ([]ChampMatchRow, error) {
 	rows, err := s.db.Query(`WITH me AS (
-			SELECT mp.match_id, mp.participant_id, mp.team_id, COALESCE(mp.lane,'') AS lane, COALESCE(mp.role,'') AS role, mp.win,
+			SELECT mp.match_id, mp.participant_id, mp.team_id, `+laneSQL("mp")+` AS lane, `+roleSQL("mp")+` AS role, mp.win,
 				mp.kills, mp.deaths, mp.assists, mp.dmg_to_champions, m.game_id, m.created_at, m.duration_s,
 				(SELECT o.participant_id FROM match_participant o WHERE o.match_id = mp.match_id AND o.team_id <> mp.team_id
-					AND o.lane = mp.lane AND o.role = mp.role AND mp.lane NOT IN ('', 'NONE') ORDER BY o.participant_id LIMIT 1) AS opp
+					AND ((COALESCE(mp.position,'') <> '' AND o.position = mp.position)
+						OR (COALESCE(mp.position,'') = '' AND o.lane = mp.lane AND o.role = mp.role AND mp.lane NOT IN ('', 'NONE')))
+					ORDER BY o.participant_id LIMIT 1) AS opp
 			FROM match_participant mp JOIN account ac ON ac.puuid = mp.puuid JOIN match m ON m.match_id = mp.match_id
-			WHERE mp.champion_id = ?)
+			WHERE mp.champion_id = ? AND COALESCE(m.remake,0) = 0)
 		SELECT me.game_id, me.match_id, COALESCE(me.created_at,0), COALESCE(me.duration_s,0), me.win, me.lane, me.role,
 			COALESCE(o.champion_id, 0), COALESCE(o.puuid,''),
 			COALESCE((SELECT CASE WHEN a.tag_line <> '' THEN a.game_name || '#' || a.tag_line ELSE a.game_name END
@@ -252,7 +257,71 @@ func (s *Store) ChampMatches(championID int) ([]ChampMatchRow, error) {
 			out[i].Items = append(out[i].Items, b)
 		}
 	}
-	return out, buys.Err()
+	if err := buys.Err(); err != nil {
+		return out, err
+	}
+	buys.Close()
+	// No purchase events in the timeline: use the live recording, then the final build.
+	for i := range out {
+		if len(out[i].Items) == 0 {
+			out[i].Items = s.liveBuys(out[i].GameID, championID)
+		}
+		if len(out[i].Items) == 0 {
+			out[i].Items = s.finalBuild(out[i].MatchID)
+		}
+	}
+	return out, nil
+}
+
+// liveBuys is the first time each item appeared in the user's inventory in a
+// game watched live.
+func (s *Store) liveBuys(gameID int64, championID int) []ItemBuy {
+	rows, err := s.db.Query(`SELECT lps.game_time, COALESCE(lps.items,'[]')
+		FROM live_sessions ls
+		JOIN live_player lp ON lp.session_id = ls.id
+		JOIN names n ON n.kind = 'champion' AND n.name = lp.champion AND n.id = ?
+		JOIN live_player_snapshot lps ON lps.session_id = ls.id AND lps.slot = lp.slot
+		WHERE ls.game_id = ? ORDER BY lps.game_time`, championID, gameID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	seen := map[int]bool{}
+	var out []ItemBuy
+	for rows.Next() {
+		var gt float64
+		var raw string
+		if rows.Scan(&gt, &raw) != nil {
+			return out
+		}
+		var items []int
+		_ = json.Unmarshal([]byte(raw), &items)
+		for _, it := range items {
+			if it != 0 && !seen[it] {
+				seen[it] = true
+				out = append(out, ItemBuy{ItemID: it, TsMs: int64(gt * 1000)})
+			}
+		}
+	}
+	return out
+}
+
+// finalBuild is the user's items at the end of a match, without times.
+func (s *Store) finalBuild(matchID string) []ItemBuy {
+	var raw string
+	if s.db.QueryRow(`SELECT COALESCE(mp.items,'[]') FROM match_participant mp JOIN account ac ON ac.puuid = mp.puuid
+		WHERE mp.match_id = ?`, matchID).Scan(&raw) != nil {
+		return nil
+	}
+	var items []int
+	_ = json.Unmarshal([]byte(raw), &items)
+	var out []ItemBuy
+	for _, it := range items {
+		if it != 0 {
+			out = append(out, ItemBuy{ItemID: it, TsMs: -1})
+		}
+	}
+	return out
 }
 
 // Matchup is the user's record against one enemy champion.
@@ -335,8 +404,9 @@ type ItemStat struct {
 	ItemID int
 	Games  int     // matches in which it was bought
 	Share  float64 // Games / matches with any purchase data
-	AvgMin float64 // average minute of the first purchase
+	AvgMin float64 // average minute of the first purchase; -1 when no match had times
 	Wins   int     // wins among those matches
+	Timed  int     // matches where the purchase time is known
 }
 
 // BuildStats aggregates item purchases, first purchase per match only. The
@@ -367,11 +437,17 @@ func BuildStats(rows []ChampMatchRow, keep func(gameID int64) bool) (stats []Ite
 			if r.Win {
 				st.Wins++
 			}
-			sums[b.ItemID] += float64(b.TsMs) / 60000
+			if b.TsMs >= 0 {
+				st.Timed++
+				sums[b.ItemID] += float64(b.TsMs) / 60000
+			}
 		}
 	}
 	for id, st := range acc {
-		st.AvgMin = sums[id] / float64(st.Games)
+		st.AvgMin = -1
+		if st.Timed > 0 {
+			st.AvgMin = sums[id] / float64(st.Timed)
+		}
 		st.Share = float64(st.Games) / float64(matches)
 		stats = append(stats, *st)
 	}
@@ -396,6 +472,13 @@ func BuildOrder(stats []ItemStat, minShare float64, limit int) []ItemStat {
 	if limit > 0 && len(out) > limit {
 		out = out[:limit] // stats are sorted by popularity: keep the most bought
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].AvgMin < out[j].AvgMin })
+	// untimed items (final builds only) keep their popularity order, after timed ones
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i].AvgMin, out[j].AvgMin
+		if a < 0 || b < 0 {
+			return a >= 0 && b < 0
+		}
+		return a < b
+	})
 	return out
 }

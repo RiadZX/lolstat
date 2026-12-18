@@ -89,12 +89,13 @@ func (s *Store) PlayerIndex(keep func(queueID int) bool) (PlayerIndex, error) {
 	rows, err := s.db.Query(`SELECT other.puuid, me.match_id, COALESCE(m.created_at,0), COALESCE(m.queue_id,0),
 			other.team_id = me.team_id, COALESCE(me.win,0), COALESCE(other.champion_id,0),
 			COALESCE(other.kills,0), COALESCE(other.deaths,0), COALESCE(other.assists,0), COALESCE(other.win,0),
-			COALESCE(other.lane,''), COALESCE(other.role,'')
+			` + laneSQL("other") + `, ` + roleSQL("other") + `
 		FROM match_participant me
 		JOIN account ac ON ac.puuid = me.puuid
 		JOIN match m ON m.match_id = me.match_id
 		JOIN match_participant other ON other.match_id = me.match_id AND other.participant_id <> me.participant_id
 		WHERE other.puuid IS NOT NULL AND other.puuid <> '' AND other.puuid NOT IN (SELECT puuid FROM account)
+			AND COALESCE(m.remake,0) = 0
 		ORDER BY m.created_at, me.match_id`)
 	if err != nil {
 		return idx, err
@@ -425,7 +426,7 @@ func (s *Store) PlayerDossier(puuid string) (PlayerDossier, error) {
 	return d, nil
 }
 
-const perfCols = `COALESCE(%[1]s.champion_id,0), COALESCE(%[1]s.lane,''), COALESCE(%[1]s.role,''),
+var perfCols = `COALESCE(%[1]s.champion_id,0), ` + laneSQL("%[1]s") + `, ` + roleSQL("%[1]s") + `,
 	COALESCE(%[1]s.kills,0), COALESCE(%[1]s.deaths,0), COALESCE(%[1]s.assists,0),
 	COALESCE(%[1]s.dmg_to_champions,0), COALESCE(%[1]s.gold_earned,0),
 	COALESCE(%[1]s.cs_minions,0) + COALESCE(%[1]s.cs_jungle,0), COALESCE(%[1]s.vision_score,0), COALESCE(%[1]s.champ_level,0)`
@@ -440,7 +441,7 @@ func (s *Store) loadSharedMatches(d *PlayerDossier, champs map[int]string) error
 		JOIN match m ON m.match_id = t.match_id
 		JOIN match_participant me ON me.match_id = t.match_id AND me.participant_id <> t.participant_id
 			AND me.puuid IN (SELECT puuid FROM account)
-		WHERE t.puuid = ?
+		WHERE t.puuid = ? AND COALESCE(m.remake,0) = 0
 		ORDER BY m.created_at DESC, m.match_id`, d.PUUID)
 	if err != nil {
 		return err

@@ -54,7 +54,7 @@ func (f QueueFilter) Match(g model.Game) bool {
 func Filter(games []model.Game, f QueueFilter) []model.Game {
 	var out []model.Game
 	for _, g := range games {
-		if f.Match(g) {
+		if !g.Remake && f.Match(g) { // remakes never count
 			out = append(out, g)
 		}
 	}

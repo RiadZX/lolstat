@@ -31,6 +31,7 @@ type Match struct {
 	Patch        string // major.minor, e.g. 16.24
 	CreatedAt    time.Time
 	Duration     time.Duration
+	Remake       bool // ended by a remake vote (early surrender)
 	Teams        []MatchTeam
 	Bans         []MatchBan
 	Participants []Participant
@@ -56,8 +57,9 @@ type Participant struct {
 	ChampionID    int
 	Spell1        int
 	Spell2        int
-	Lane          string
-	Role          string
+	Lane          string // the client's lane guess, as recorded
+	Role          string // the client's role guess, as recorded
+	Position      string // inferred: TOP, JUNGLE, MIDDLE, BOTTOM or UTILITY ("" when unknown)
 	Player        Player
 	Win           bool
 	Stats         ParticipantStats

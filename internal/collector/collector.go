@@ -168,6 +168,7 @@ func (c *Collector) liveLoop(ctx context.Context) {
 				CS: me.Scores.CreepScore, Level: me.Level,
 				Kills: me.Scores.Kills, Deaths: me.Scores.Deaths, Assists: me.Scores.Assists,
 				TeamItemGold: d.TeamItemGold(team), EnemyItemGold: d.TeamItemGold(liveclient.EnemyTeam(team)),
+				Skills: d.ActivePlayer.SkillLevels(),
 			}
 			if err := c.st.AddSnapshot(sn); err != nil {
 				c.logf(true, "store: %v", err)

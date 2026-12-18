@@ -36,6 +36,12 @@ type MatchView struct {
 	Frames []MVFrame // ordered by minute, then participant
 	Events []MVEvent // ordered by time
 
+	// LiveSession is the live session that watched this game (0 if none).
+	// LiveDerived is set when item and skill events were rebuilt from it,
+	// because the client's timeline has none.
+	LiveSession int64
+	LiveDerived bool
+
 	// Names maps kind (champion, item, spell, perk, perkstyle, queue, map) to id → name.
 	Names map[string]map[int]string
 }
@@ -167,6 +173,9 @@ func (s *Store) LoadMatchView(matchID string, gameID int64) (MatchView, error) {
 	if err := s.mvEvents(&v); err != nil {
 		return v, err
 	}
+	if err := s.mvLiveDerived(&v); err != nil {
+		return v, err
+	}
 	return v, nil
 }
 
@@ -227,7 +236,7 @@ func (s *Store) mvTeams(v *MatchView) error {
 }
 
 func (s *Store) mvPlayers(v *MatchView) error {
-	rows, err := s.db.Query(`SELECT mp.participant_id, COALESCE(mp.puuid,''), mp.team_id, mp.champion_id, COALESCE(mp.lane,''), COALESCE(mp.role,''),
+	rows, err := s.db.Query(`SELECT mp.participant_id, COALESCE(mp.puuid,''), mp.team_id, mp.champion_id, `+laneSQL("mp")+`, `+roleSQL("mp")+`,
 		COALESCE(mp.spell1_id,0), COALESCE(mp.spell2_id,0), COALESCE(mp.win,0),
 		COALESCE(mp.kills,0), COALESCE(mp.deaths,0), COALESCE(mp.assists,0), COALESCE(mp.champ_level,0),
 		COALESCE(mp.cs_minions,0), COALESCE(mp.cs_jungle,0), COALESCE(mp.gold_earned,0), COALESCE(mp.gold_spent,0),

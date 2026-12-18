@@ -174,9 +174,9 @@ func (s *Store) SaveMatch(m model.Match) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`INSERT OR REPLACE INTO match VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO match VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		m.MatchID, m.GameID, m.Platform, m.QueueID, m.MapID, m.SeasonID, m.Mode, m.Type, m.Version, m.Patch,
-		created, int64(m.Duration.Seconds()), time.Now().Unix()); err != nil {
+		created, int64(m.Duration.Seconds()), time.Now().Unix(), b2i(m.Remake)); err != nil {
 		return err
 	}
 	for _, t := range m.Teams {
@@ -198,12 +198,12 @@ func (s *Store) SaveMatch(m model.Match) error {
 		st := p.Stats
 		items, _ := json.Marshal(p.Items)
 		perks, _ := json.Marshal(p.Perks)
-		if _, err := tx.Exec(`INSERT INTO match_participant VALUES(`+placeholders(42)+`)`,
+		if _, err := tx.Exec(`INSERT INTO match_participant VALUES(`+placeholders(43)+`)`,
 			m.MatchID, p.ParticipantID, p.Player.PUUID, p.TeamID, p.ChampionID, p.Lane, p.Role, p.Spell1, p.Spell2, b2i(p.Win),
 			st.Kills, st.Deaths, st.Assists, st.Level, st.CSMinions, st.CSJungle, st.GoldEarned, st.GoldSpent,
 			st.DmgChampions, st.DmgTotal, st.DmgTaken, st.DmgMitigated, st.Heal, st.CCTime, st.Vision, st.WardsPlaced, st.WardsKilled, st.ControlWards,
 			st.LargestMultiKill, st.LargestSpree, st.Doubles, st.Triples, st.Quadras, st.Pentas, b2i(st.FirstBlood), st.TurretKills, st.InhibitorKills,
-			string(items), p.PerkPrimary, p.PerkSub, string(perks), p.RawStats); err != nil {
+			string(items), p.PerkPrimary, p.PerkSub, string(perks), p.RawStats, p.Position); err != nil {
 			return err
 		}
 	}
@@ -401,6 +401,40 @@ func (s *Store) Fingerprint() string {
 	_ = s.db.QueryRow(`SELECT (SELECT COALESCE(MAX(id),0) FROM raw_document), (SELECT COUNT(*) FROM games),
 		(SELECT COUNT(*) FROM snapshots), (SELECT COUNT(*) FROM net_samples), (SELECT COUNT(*) FROM rank_history)`).Scan(&a, &b, &c, &d, &e)
 	return fmt.Sprintf("%d-%d-%d-%d-%d", a, b, c, d, e)
+}
+
+// laneSQL and roleSQL give a participant's lane and role for display and
+// pairing: the inferred position when there is one, otherwise the client's
+// guess. a is the match_participant table alias.
+func laneSQL(a string) string {
+	return `(CASE ` + a + `.position WHEN 'UTILITY' THEN 'BOTTOM' WHEN '' THEN COALESCE(` + a + `.lane,'') ELSE COALESCE(` + a + `.position, ` + a + `.lane, '') END)`
+}
+
+func roleSQL(a string) string {
+	return `(CASE ` + a + `.position WHEN 'UTILITY' THEN 'SUPPORT' WHEN 'BOTTOM' THEN 'CARRY' WHEN 'JUNGLE' THEN 'NONE'
+		WHEN 'TOP' THEN 'SOLO' WHEN 'MIDDLE' THEN 'SOLO' ELSE COALESCE(` + a + `.role,'') END)`
+}
+
+// gamesCols are the games-table columns lane, role and remake as the rest of
+// lolstat should see them: from the full match record when it exists (inferred
+// position, explicit remake flag), otherwise from the games row itself. The
+// games table must be unaliased ("games").
+var gamesCols = `COALESCE((SELECT ` + laneSQL("mp") + ` FROM match_participant mp JOIN match m ON m.match_id = mp.match_id
+		JOIN account ac ON ac.puuid = mp.puuid WHERE m.game_id = games.game_id AND COALESCE(mp.position,'') <> ''), games.lane, ''),
+	COALESCE((SELECT ` + roleSQL("mp") + ` FROM match_participant mp JOIN match m ON m.match_id = mp.match_id
+		JOIN account ac ON ac.puuid = mp.puuid WHERE m.game_id = games.game_id AND COALESCE(mp.position,'') <> ''), games.role, ''),
+	COALESCE((SELECT m.remake FROM match m WHERE m.game_id = games.game_id), games.duration < ` + remakeSecondsSQL + `, 0)`
+
+// remakeSecondsSQL: games shorter than this are remakes when no explicit flag is known.
+const remakeSecondsSQL = "240"
+
+// NeedsRederive reports whether stored matches predate fields derived at
+// ingest (inferred positions, the remake flag), so they must be re-read from
+// their raw documents.
+func (s *Store) NeedsRederive() bool {
+	var n int
+	_ = s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM match_participant WHERE position IS NULL) + (SELECT COUNT(*) FROM match WHERE remake IS NULL)`).Scan(&n)
+	return n > 0
 }
 
 func placeholders(n int) string {

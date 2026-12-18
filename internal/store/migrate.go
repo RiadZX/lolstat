@@ -143,6 +143,28 @@ JOIN match m ON m.game_id = ls.game_id
 JOIN names n ON n.kind = 'champion' AND n.name = lp.champion
 JOIN match_participant mp ON mp.match_id = m.match_id AND mp.champion_id = n.id;
 `,
+	// 3: inferred position (TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY) next to the
+	// client's unreliable lane/role guess. Filled by ingest; lolstat re-derives
+	// it from the raw documents for matches stored before this migration.
+	`ALTER TABLE match_participant ADD COLUMN position TEXT;
+CREATE INDEX match_participant_position ON match_participant(match_id, team_id, position);`,
+	// 4: the user's ability levels in each live snapshot (JSON [Q,W,E,R]). The
+	// client's match timeline has no skill or item events, so skill order and
+	// purchase order come from what was recorded live.
+	`ALTER TABLE snapshots ADD COLUMN skills TEXT;`,
+	// 5: remakes (early surrender votes) are flagged and left out of encounters.
+	`ALTER TABLE match ADD COLUMN remake INTEGER;
+DROP VIEW v_encounter;
+CREATE VIEW v_encounter AS
+SELECT me.match_id, m.created_at, m.queue_id, other.puuid, other.champion_id, other.team_id,
+	CASE WHEN other.team_id = me.team_id THEN 'ally' ELSE 'enemy' END AS relation,
+	me.win AS i_won, me.champion_id AS my_champion_id
+FROM match_participant me
+JOIN account ac ON ac.puuid = me.puuid
+JOIN match_participant other ON other.match_id = me.match_id AND other.participant_id <> me.participant_id
+JOIN match m ON m.match_id = me.match_id
+WHERE other.puuid IS NOT NULL AND other.puuid <> '' AND other.puuid NOT IN (SELECT puuid FROM account)
+	AND COALESCE(m.remake, 0) = 0;`,
 }
 
 func migrate(db *sql.DB) error {

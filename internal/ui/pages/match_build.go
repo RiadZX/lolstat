@@ -84,10 +84,13 @@ func (m *Match) purchasePanel(ctx *Context, width, height int) string {
 		lines = append(lines, cur)
 	}
 	if len(lines) == 0 {
-		lines = []string{t.Faint.Render("no item events in the timeline")}
+		lines = noLiveData(t, "Purchase order", m.v.LiveSession != 0)
 	}
 	m.buildOff = clampI(m.buildOff, 0, max(0, len(lines)-ih))
 	note := itoa(count) + " EVENTS · " + itoa(len(visits)) + " VISITS"
+	if m.v.LiveDerived {
+		note = "RECORDED LIVE · " + note
+	}
 	return box(t, "PURCHASE LOG", note, strings.Join(lines[m.buildOff:], "\n"), width, height)
 }
 
@@ -105,7 +108,7 @@ func (m *Match) skillPanel(ctx *Context, width, height int) string {
 		}
 	}
 	if len(order) == 0 {
-		return box(t, "SKILL ORDER", "", t.Faint.Render("no skill events in the timeline"), width, height)
+		return box(t, "SKILL ORDER", "", strings.Join(noLiveData(t, "Skill order", m.v.LiveSession != 0), "\n"), width, height)
 	}
 	levels := min(18, len(order))
 	cw := 3
@@ -236,4 +239,16 @@ func (m *Match) finalBuildPanel(ctx *Context, width, height int) string {
 		t.Faint.Render("GOLD   ")+t.Value.Render(kNum(me.GoldEarned))+t.Faint.Render("  ")+t.Label.Render(f0(float64(me.GoldEarned)/mins)+"/min"),
 		t.Faint.Render("SPENT  ")+t.Value.Render(kNum(me.GoldSpent))+t.Faint.Render("  ")+t.Label.Render(pct(float64(me.GoldSpent)/float64(max(1, me.GoldEarned)))+" of earned"))
 	return box(t, "FINAL BUILD", "", strings.Join(lines, "\n"), width, height)
+}
+
+// noLiveData explains why purchase or skill order is missing: League's match
+// history doesn't include it, so it only exists for games lolstat watched live.
+func noLiveData(t *theme.Theme, what string, watched bool) []string {
+	if watched {
+		return []string{t.Faint.Render(what + " wasn't captured for this game."),
+			t.Faint.Render("(Skill order is recorded from Dec 2026 on.)")}
+	}
+	return []string{t.Label.Render(what + " not available for this game."),
+		t.Faint.Render("League's match history doesn't include it;"),
+		t.Faint.Render("lolstat records it live. Keep lolstat open while you play.")}
 }

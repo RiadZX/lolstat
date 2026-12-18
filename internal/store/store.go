@@ -96,8 +96,11 @@ func (s *Store) UpsertGames(games []model.Game) (added int, err error) {
 
 // Games returns all stored games, newest first.
 func (s *Store) Games() ([]model.Game, error) {
+	// lane and role come from the inferred position of the user's row in the
+	// full match when it is known, which is more reliable than the client's guess.
 	rows, err := s.db.Query(`SELECT game_id, created_at, duration, queue_id, mode, champion_id, champion, win,
-		kills, deaths, assists, cs, gold, damage, damage_taken, vision, level, lane, role, items, multikill, spell1, spell2
+		kills, deaths, assists, cs, gold, damage, damage_taken, vision, level, ` + gamesCols + `,
+		items, multikill, spell1, spell2
 		FROM games ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -109,11 +112,13 @@ func (s *Store) Games() ([]model.Game, error) {
 		var created, dur int64
 		var win int
 		var items string
+		var remake int
 		if err := rows.Scan(&g.GameID, &created, &dur, &g.QueueID, &g.Mode, &g.ChampionID, &g.Champion, &win,
 			&g.Kills, &g.Deaths, &g.Assists, &g.CS, &g.Gold, &g.Damage, &g.DamageTaken, &g.Vision, &g.Level,
-			&g.Lane, &g.Role, &items, &g.MultiKill, &g.Spell1, &g.Spell2); err != nil {
+			&g.Lane, &g.Role, &remake, &items, &g.MultiKill, &g.Spell1, &g.Spell2); err != nil {
 			return nil, err
 		}
+		g.Remake = remake == 1
 		g.CreatedAt = time.Unix(created, 0)
 		g.Duration = time.Duration(dur) * time.Second
 		g.Win = win == 1
@@ -135,8 +140,14 @@ func (s *Store) StartSession(startedAt time.Time, mode, champion string) (int64,
 }
 
 func (s *Store) AddSnapshot(sn model.Snapshot) error {
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		sn.SessionID, sn.GameTime, sn.Gold, sn.CS, sn.Level, sn.Kills, sn.Deaths, sn.Assists, sn.TeamItemGold, sn.EnemyItemGold)
+	var skills any // NULL when unknown
+	if sn.Skills != [4]int{} {
+		b, _ := json.Marshal(sn.Skills)
+		skills = string(b)
+	}
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO snapshots(session_id, game_time, gold, cs, level, kills, deaths, assists,
+		team_item_gold, enemy_item_gold, skills) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		sn.SessionID, sn.GameTime, sn.Gold, sn.CS, sn.Level, sn.Kills, sn.Deaths, sn.Assists, sn.TeamItemGold, sn.EnemyItemGold, skills)
 	if err != nil {
 		return err
 	}

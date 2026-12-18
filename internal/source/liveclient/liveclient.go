@@ -100,6 +100,18 @@ type ActivePlayer struct {
 	Level          int           `json:"level"`
 	CurrentGold    float64       `json:"currentGold"`
 	ChampionStats  ChampionStats `json:"championStats"`
+	Abilities      map[string]struct {
+		AbilityLevel int `json:"abilityLevel"`
+	} `json:"abilities"` // keys Q, W, E, R, Passive
+}
+
+// SkillLevels returns the active player's Q, W, E and R levels.
+func (a ActivePlayer) SkillLevels() [4]int {
+	var out [4]int
+	for i, k := range []string{"Q", "W", "E", "R"} {
+		out[i] = a.Abilities[k].AbilityLevel
+	}
+	return out
 }
 
 type ChampionStats struct {

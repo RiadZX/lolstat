@@ -506,13 +506,31 @@ func seedGames(st *store.Store) error {
 			if err != nil {
 				return err
 			}
+			// recorded the way the real collector does: your skills in your
+			// snapshots, your items in the all-players snapshots
+			if err := st.SaveLivePlayers(sid, []model.LivePlayer{{Slot: 0, RiotID: "You#DEMO", Champion: champ, Team: "ORDER"}}); err != nil {
+				return err
+			}
+			var lps []model.LivePlayerSnapshot
+			var held []int
 			for gt := 30.0; gt < dur.Seconds(); gt += 30 {
 				m := gt / 60
+				level := min(18, 1+int(gt/95))
 				if err := st.AddSnapshot(model.Snapshot{SessionID: sid, GameTime: gt, Gold: 500 + rng.Float64()*800,
-					CS: int(cspm * m * (0.85 + rng.Float64()*0.3)), Level: min(18, 1+int(gt/95)),
-					Kills: int(float64(kills) * gt / dur.Seconds()), Deaths: int(float64(deaths) * gt / dur.Seconds())}); err != nil {
+					CS: int(cspm * m * (0.85 + rng.Float64()*0.3)), Level: level,
+					Kills: int(float64(kills) * gt / dur.Seconds()), Deaths: int(float64(deaths) * gt / dur.Seconds()),
+					Skills: skillsAt(level)}); err != nil {
 					return err
 				}
+				if gt == 30 || int(gt)%240 == 0 { // a shop visit every 4 minutes
+					if len(held) < 6 {
+						held = append(held, itemPool[(len(held)+int(g.GameID))%len(itemPool)].id)
+					}
+				}
+				lps = append(lps, model.LivePlayerSnapshot{Slot: 0, GameTime: gt, Level: level, Items: append([]int(nil), held...)})
+			}
+			if err := st.SaveLivePlayerSnapshots(sid, lps); err != nil {
+				return err
 			}
 		}
 	}
@@ -538,4 +556,14 @@ func seedGames(st *store.Store) error {
 		items[it.id] = it.name
 	}
 	return st.SaveNames("item", items)
+}
+
+// skillsAt is a usual skill order: R at 6, 11 and 16, max Q, then E, then W.
+func skillsAt(level int) [4]int {
+	order := []int{0, 2, 1, 0, 0, 3, 0, 2, 0, 2, 3, 2, 2, 1, 1, 3, 1, 1}
+	var lv [4]int
+	for i := 0; i < level && i < len(order); i++ {
+		lv[order[i]]++
+	}
+	return lv
 }

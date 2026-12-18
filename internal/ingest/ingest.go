@@ -233,6 +233,15 @@ func ParseMatch(raw []byte) (model.Match, error) {
 		}
 		m.Participants = append(m.Participants, part)
 	}
+	InferPositions(&m)
+	for _, p := range g.list("participants") {
+		if p.obj("stats").bool("gameEndedInEarlySurrender") {
+			m.Remake = true
+		}
+	}
+	if d > 0 && d < 240 { // no flag in older documents: very short games are remakes
+		m.Remake = true
+	}
 	return m, nil
 }
 

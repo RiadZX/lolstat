@@ -276,7 +276,7 @@ func (p *ChampionDetail) build(ctx *Context, keep func(int64) bool, width, heigh
 	}
 	stats, n := store.BuildStats(p.rows, keep)
 	if n == 0 {
-		return w.Panel(t, "Build", t.Faint.Render("No timelines yet: item purchases come\nfrom match timelines."), width, height, false)
+		return w.Panel(t, "Build", t.Faint.Render("No match details yet: builds come from\nthe full match records."), width, height, false)
 	}
 	order := store.BuildOrder(stats, 0.3, 6)
 	var path []string
@@ -290,11 +290,15 @@ func (p *ChampionDetail) build(ctx *Context, keep func(int64) bool, width, heigh
 			break
 		}
 		wr := float64(s.Wins) / float64(s.Games)
+		at := "—"
+		if s.AvgMin >= 0 {
+			at = f0(s.AvgMin) + "m"
+		}
 		lines = append(lines, lipgloss.NewStyle().Foreground(t.Gold).Render(w.Fit(itemName(ctx, s.ItemID), iw-17))+
-			t.Value.Render(w.FitRight(pct(s.Share), 7))+t.Label.Render(w.FitRight(f0(s.AvgMin)+"m", 5))+
+			t.Value.Render(w.FitRight(pct(s.Share), 7))+t.Label.Render(w.FitRight(at, 5))+
 			lipgloss.NewStyle().Foreground(wrColor(t, wr, s.Games)).Render(w.FitRight(pct(wr), 5)))
 	}
-	return w.Panel(t, "Build · "+itoa(n)+" timelines", strings.Join(lines, "\n"), width, height, false)
+	return w.Panel(t, "Build · "+itoa(n)+" games", strings.Join(lines, "\n"), width, height, false)
 }
 
 func (p *ChampionDetail) matchups(ctx *Context, keep func(int64) bool, width, height int) string {

@@ -223,6 +223,9 @@ func (a *App) today() (wins, losses int) {
 	now := a.now()
 	y, m, d := now.Date()
 	for _, g := range a.ctx.AllGames {
+		if g.Remake {
+			continue
+		}
 		gy, gm, gd := g.CreatedAt.Local().Date()
 		if gy != y || gm != m || gd != d {
 			if g.CreatedAt.Before(now.Add(-48 * time.Hour)) {

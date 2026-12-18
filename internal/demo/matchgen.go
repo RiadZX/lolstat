@@ -54,7 +54,20 @@ func pickOthers(rng *rand.Rand) []fakePlayer {
 // format for one of the demo player's games.
 func matchDocs(g model.Game) (matchRaw, timelineRaw []byte) {
 	rng := rand.New(rand.NewSource(g.GameID))
-	selfSlot := 1 + rng.Intn(10)
+	// participants are listed top, jungle, mid, bot, support in each team,
+	// as in the real client, so the slot follows the game's role
+	pos := 3 // bottom
+	switch {
+	case g.Lane == "TOP":
+		pos = 0
+	case g.Lane == "JUNGLE":
+		pos = 1
+	case g.Lane == "MIDDLE":
+		pos = 2
+	case strings.Contains(g.Role, "SUPPORT"):
+		pos = 4
+	}
+	selfSlot := 1 + pos + 5*rng.Intn(2)
 	selfTeam := 100
 	if selfSlot > 5 {
 		selfTeam = 200
@@ -166,18 +179,29 @@ func matchDocs(g model.Game) (matchRaw, timelineRaw []byte) {
 				evs = append(evs, map[string]any{"type": "CHAMPION_KILL", "timestamp": ts + rng.Intn(60000), "killerId": killer, "victimId": victim,
 					"assistingParticipantIds": []int{1 + rng.Intn(10)}, "position": map[string]any{"x": clampRift(pos[victim][0] + rng.Intn(900) - 450), "y": clampRift(pos[victim][1] + rng.Intn(900) - 450)}})
 			}
-			if m%4 == 3 { // everyone goes back to shop: next items in build order
-				for pid := 1; pid <= 10; pid++ {
-					for k := 0; k < 2; k++ {
-						it := itemPool[(m/4*2+k+pid)%len(itemPool)]
-						evs = append(evs, map[string]any{"type": "ITEM_PURCHASED", "timestamp": ts + 20000 + k*400 + pid*30, "participantId": pid, "itemId": it.id})
-					}
-				}
-			}
-			evs = append(evs, map[string]any{"type": "WARD_PLACED", "timestamp": ts + rng.Intn(60000), "creatorId": 1 + rng.Intn(10), "wardType": "YELLOW_TRINKET"})
 		}
-		if m <= 18 && m > 0 {
-			evs = append(evs, map[string]any{"type": "SKILL_LEVEL_UP", "timestamp": ts + 500, "participantId": selfSlot, "skillSlot": 1 + rng.Intn(4), "levelUpType": "NORMAL"})
+		// The client's real timelines have only these three event types: no
+		// item, skill or ward events. The demo must not have more than reality.
+		if m >= 12 && rng.Float64() < 0.35 {
+			lanes := []string{"TOP_LANE", "MID_LANE", "BOT_LANE"}
+			lost := 100 + 100*rng.Intn(2) // team whose tower fell
+			killer := 1 + rng.Intn(5)
+			if lost == 100 {
+				killer += 5
+			}
+			lane := rng.Intn(3)
+			var x, y float64
+			switch lane {
+			case 0:
+				x, y = along(0.5, [][2]float64{{1500, 3500}, {1600, 13200}, {11300, 13300}})
+			case 1:
+				x, y = along(0.5, [][2]float64{{3200, 3200}, {11700, 11700}})
+			default:
+				x, y = along(0.5, [][2]float64{{3500, 1500}, {13300, 1600}, {13400, 11300}})
+			}
+			evs = append(evs, map[string]any{"type": "BUILDING_KILL", "timestamp": ts + rng.Intn(60000), "killerId": killer, "teamId": lost,
+				"buildingType": "TOWER_BUILDING", "towerType": "OUTER_TURRET", "laneType": lanes[lane],
+				"assistingParticipantIds": []int{}, "position": map[string]any{"x": int(x), "y": int(y)}})
 		}
 		if m%7 == 6 {
 			evs = append(evs, map[string]any{"type": "ELITE_MONSTER_KILL", "timestamp": ts + rng.Intn(60000), "killerId": 1 + rng.Intn(10),

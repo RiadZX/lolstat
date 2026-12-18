@@ -10,6 +10,7 @@ import (
 
 // Game is one finished match from the player's point of view.
 type Game struct {
+	Remake      bool // ended in an early surrender (remake vote); left out of all stats
 	GameID      int64
 	CreatedAt   time.Time
 	Duration    time.Duration
@@ -69,6 +70,7 @@ type Snapshot struct {
 	Assists       int
 	TeamItemGold  int
 	EnemyItemGold int
+	Skills        [4]int // Q, W, E, R levels; all zero in snapshots recorded before they were tracked
 }
 
 // LiveSession is one live game as watched by the collector.
