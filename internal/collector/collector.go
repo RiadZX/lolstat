@@ -73,7 +73,7 @@ func (c *Collector) RequestSync() {
 // Run blocks until ctx is cancelled.
 func (c *Collector) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, loop := range []func(context.Context){c.liveLoop, c.clientLoop, c.netLoop} {
+	for _, loop := range []func(context.Context){c.liveLoop, c.clientLoop, c.netLoop, c.draftLoop} {
 		wg.Add(1)
 		go func(f func(context.Context)) {
 			defer wg.Done()
@@ -505,5 +505,36 @@ func (c *Collector) scanNet(first bool) {
 			c.logf(false, "Imported network logs from %d games", changed)
 		}
 		c.sink(bus.DataChanged{Reason: "net"})
+	}
+}
+
+// draftLoop follows champion select closely (once a second) so the dashboard
+// can react to every hover, ban and pick. Storing still happens on the slower
+// client loop, so the raw history doesn't fill with near-identical documents.
+func (c *Collector) draftLoop(ctx context.Context) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	active := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		inDraft := false
+		if c.client.Running() {
+			if phase, err := c.client.GameflowPhase(ctx); err == nil && phase == "ChampSelect" {
+				if raw, err := c.client.GetRaw(ctx, "/lol-champ-select/v1/session"); err == nil {
+					if cs, err := ingest.ParseChampSelect(raw); err == nil {
+						inDraft = true
+						c.sink(bus.ChampSelect{Active: true, State: cs})
+					}
+				}
+			}
+		}
+		if active && !inDraft {
+			c.sink(bus.ChampSelect{Active: false})
+		}
+		active = inDraft
 	}
 }

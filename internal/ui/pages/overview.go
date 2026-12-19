@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/RiadZX/lolstat/internal/analytics"
+	"github.com/RiadZX/lolstat/internal/model"
 	"github.com/RiadZX/lolstat/internal/store"
 	w "github.com/RiadZX/lolstat/internal/ui/widgets"
 )
@@ -111,7 +112,7 @@ func (p *Overview) View(ctx *Context, width, height int) string {
 	} else {
 		prof = append(prof, t.Faint.Render("open the League client to sync"))
 	}
-	if r, ok := ctx.SoloRank(); ok {
+	if r, ok := soloRank(ctx); ok {
 		tc := lipgloss.NewStyle().Foreground(t.Tier(r.Tier)).Bold(true)
 		prof = append(prof, "", t.Label.Render("Solo  ")+tc.Render(r.Label()))
 		if r.Wins+r.Losses > 0 {
@@ -188,20 +189,21 @@ func (p *Overview) View(ctx *Context, width, height int) string {
 
 	lw, lh := w.Inner(mid[1], midH)
 	var lpBody string
-	if len(ctx.RankHist) < 2 {
+	hist := ctx.RankHistFor()
+	if len(hist) < 2 {
 		lpBody = t.Faint.Render("LP history builds up as you play ranked.\nlolstat records your rank every time it changes.")
 	} else {
 		var vals []float64
-		for _, r := range ctx.RankHist {
+		for _, r := range hist {
 			vals = append(vals, float64(r.Score()))
 		}
-		first, last := ctx.RankHist[0], ctx.RankHist[len(ctx.RankHist)-1]
+		first, last := hist[0], hist[len(hist)-1]
 		change := last.Score() - first.Score()
 		head := t.Label.Render("Since "+first.At.Format("Jan 2")+"  ") + delta(t, float64(change), 0, false) + t.Faint.Render(" LP")
 		lpBody = head + "\n" + w.Chart(vals, lw, lh-1, w.ChartOpts{Color: t.Tier(last.Tier), AxisColor: t.Dim,
 			Format: func(v float64) string { return rankShort(int(v)) }})
 	}
-	lp := w.Panel(t, "Solo LP", lpBody, mid[1], midH, false)
+	lp := w.Panel(t, map[string]string{"FLEX": "Flex LP", "SOLO": "Solo LP"}[QueueShort(ctx.RankQueue())], lpBody, mid[1], midH, false)
 
 	// ---- bottom: top champs, recent games, encounters, insights ----
 	bot := w.Split(width, 4, 5, 4, 4)
@@ -324,4 +326,17 @@ func wrap(s string, width int) []string {
 		out = append(out, cur)
 	}
 	return out
+}
+
+// soloRank is the current solo queue rank, from the client or the history.
+func soloRank(ctx *Context) (model.RankEntry, bool) {
+	for _, r := range ctx.Client.Ranks {
+		if r.Queue == "RANKED_SOLO_5x5" && r.Tier != "" && r.Tier != "NONE" {
+			return r, true
+		}
+	}
+	if h := ctx.RankHists["RANKED_SOLO_5x5"]; len(h) > 0 {
+		return h[len(h)-1], true
+	}
+	return model.RankEntry{}, false
 }

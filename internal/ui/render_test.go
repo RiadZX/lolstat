@@ -31,7 +31,7 @@ func TestRenderAllPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := &pages.Context{Store: st, Theme: theme.Default(), Demo: true}
-	ps := []pages.Page{pages.NewOverview(), pages.NewLive(), pages.NewChampions(), pages.NewHistory(), pages.NewTrends(), pages.NewNetwork(), pages.NewPlayers()}
+	ps := []pages.Page{pages.NewOverview(), pages.NewLive(), pages.NewChampions(), pages.NewHistory(), pages.NewTrends(), pages.NewNetwork(), pages.NewPlayers(), pages.NewDraft()}
 	app := New(ctx, ps, nil)
 
 	feed := func(msg tea.Msg) {

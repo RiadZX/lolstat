@@ -170,6 +170,7 @@ func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, cl
 		pages.NewTrends(),
 		pages.NewNetwork(),
 		pages.NewPlayers(),
+		pages.NewDraft(),
 	}
 	var col *collector.Collector
 	var opts []ui.Option
@@ -249,9 +250,15 @@ func runStats(st *store.Store) {
 	if err != nil {
 		fail(err)
 	}
+	all := len(games)
+	games = analytics.Filter(games, analytics.FilterAll) // remakes don't count
 	s := analytics.Summarize(games, 20)
 	c := st.Counts()
-	fmt.Printf("Games %d  (%dW %dL, %s win rate)\n", s.Games, s.Wins, s.Losses, analytics.Pct(s.WinRate))
+	fmt.Printf("Games %d  (%dW %dL, %s win rate)", s.Games, s.Wins, s.Losses, analytics.Pct(s.WinRate))
+	if n := all - len(games); n > 0 {
+		fmt.Printf("  · %d remake(s) not counted", n)
+	}
+	fmt.Println()
 	fmt.Printf("KDA %.2f  CS/min %.1f  Gold/min %.0f  Dmg/min %.0f\n", s.KDA, s.CSPerMin, s.GoldPerMin, s.DmgPerMin)
 	fmt.Println("\nTop champions:")
 	for i, ch := range analytics.ByChampion(games, analytics.SortGames) {
@@ -319,11 +326,12 @@ func runExport(st *store.Store) {
 		fail(err)
 	}
 	cw := csv.NewWriter(os.Stdout)
-	_ = cw.Write([]string{"game_id", "date", "queue", "champion", "win", "kills", "deaths", "assists", "cs", "gold", "damage", "vision", "minutes"})
+	_ = cw.Write([]string{"game_id", "date", "queue", "champion", "win", "kills", "deaths", "assists", "cs", "gold", "damage", "vision", "minutes", "remake", "position"})
 	for _, g := range games {
 		_ = cw.Write([]string{strconv.FormatInt(g.GameID, 10), g.CreatedAt.Format(time.RFC3339), analytics.QueueName(g.QueueID, g.Mode),
 			g.Champion, strconv.FormatBool(g.Win), strconv.Itoa(g.Kills), strconv.Itoa(g.Deaths), strconv.Itoa(g.Assists),
-			strconv.Itoa(g.CS), strconv.Itoa(g.Gold), strconv.Itoa(g.Damage), strconv.Itoa(g.Vision), strconv.FormatFloat(g.Minutes(), 'f', 1, 64)})
+			strconv.Itoa(g.CS), strconv.Itoa(g.Gold), strconv.Itoa(g.Damage), strconv.Itoa(g.Vision), strconv.FormatFloat(g.Minutes(), 'f', 1, 64),
+			strconv.FormatBool(g.Remake), analytics.RoleOf(g)})
 	}
 	cw.Flush()
 }

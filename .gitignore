@@ -4,3 +4,4 @@ lolstat.exe
 *.db-*
 *.db.gz*
 backup-repo/
+lolstat.exe~

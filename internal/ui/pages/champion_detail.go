@@ -164,6 +164,33 @@ func (p *ChampionDetail) header(ctx *Context, games []model.Game, width, height 
 		}
 	}
 
+	// vision from the full match records: wards placed / killed / control
+	// wards per game, against the lane opponent in the same games
+	var vn, on int
+	var wp, wk, cw, vsc, owp, owk, ocw float64
+	for _, r := range p.rows {
+		for _, g := range games {
+			if g.GameID == r.GameID {
+				vn++
+				wp, wk, cw, vsc = wp+float64(r.Wards), wk+float64(r.WardsKilled), cw+float64(r.Control), vsc+float64(r.Vision)
+				if r.HasOpp {
+					on++
+					owp, owk, ocw = owp+float64(r.OppWards), owk+float64(r.OppWardsKilled), ocw+float64(r.OppControl)
+				}
+				break
+			}
+		}
+	}
+	wards, wardsSub := "—", t.Faint.Render("placed/killed/ctrl")
+	if vn > 0 {
+		n := float64(vn)
+		wards = f1(wp/n) + "/" + f1(wk/n) + "/" + f1(cw/n)
+		if on > 0 {
+			o := float64(on)
+			wardsSub = t.Faint.Render("opp " + f1(owp/o) + "/" + f1(owk/o) + "/" + f1(ocw/o))
+		}
+	}
+
 	type tile struct {
 		label, value string
 		color        lipgloss.Color
@@ -174,6 +201,7 @@ func (p *ChampionDetail) header(ctx *Context, games []model.Game, width, height 
 		{"KDA", f2(s.KDA), kdaColor(t, s.KDA), delta(t, s.KDA-all.KDA, 2, false)},
 		{"K / D / A", f1(s.Kills) + "/" + f1(s.Deaths) + "/" + f1(s.Assists), t.Text, t.Faint.Render("per game")},
 		{"CS/MIN", f1(s.CSPerMin), t.Teal, delta(t, s.CSPerMin-all.CSPerMin, 1, false)},
+		{"WARDS", wards, t.Purple, wardsSub},
 		{"DMG/MIN", f0(s.DmgPerMin), t.Red, delta(t, s.DmgPerMin-all.DmgPerMin, 0, false)},
 		{"GOLD/MIN", f0(s.GoldPerMin), t.Gold, delta(t, s.GoldPerMin-all.GoldPerMin, 0, false)},
 		{"LANE GD@10", gd, gdc, t.Faint.Render(itoa(gdN) + " games")},

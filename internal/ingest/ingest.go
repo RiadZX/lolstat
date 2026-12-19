@@ -290,7 +290,8 @@ func ParseChampSelect(raw []byte) (model.ChampSelect, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return model.ChampSelect{}, err
 	}
-	cs := model.ChampSelect{GameID: s.int64("gameId"), QueueID: s.int("queueId"), MyCell: s.int("localPlayerCellId")}
+	cs := model.ChampSelect{GameID: s.int64("gameId"), QueueID: s.int("queueId"), MyCell: s.int("localPlayerCellId"),
+		Phase: s.obj("timer").str("phase"), TimeLeftMs: s.obj("timer").int64("adjustedTimeLeftInPhase")}
 	for turn, group := range s.lists("actions") {
 		for _, a := range group {
 			cs.Actions = append(cs.Actions, model.ChampSelectAction{
@@ -304,6 +305,7 @@ func ParseChampSelect(raw []byte) (model.ChampSelect, error) {
 			cs.Members = append(cs.Members, model.ChampSelectMember{
 				CellID: m.int("cellId"), Team: team + 1, ChampionID: m.int("championId"),
 				Spell1: m.int("spell1Id"), Spell2: m.int("spell2Id"), Position: m.str("assignedPosition"), PUUID: m.str("puuid"),
+				Intent: m.int("championPickIntent"),
 			})
 		}
 	}

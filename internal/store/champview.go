@@ -168,6 +168,11 @@ type ChampMatchRow struct {
 	Deaths      int
 	Assists     int
 	DmgChampion int
+	// vision: wards placed, wards killed, control wards bought, vision score;
+	// Opp* for the lane opponent (HasOpp false when unknown)
+	Wards, WardsKilled, Control, Vision             int
+	OppWards, OppWardsKilled, OppControl, OppVision int
+	HasOpp                                          bool
 }
 
 // ChampMatches returns every match the user played on a champion, newest first.
@@ -175,6 +180,7 @@ func (s *Store) ChampMatches(championID int) ([]ChampMatchRow, error) {
 	rows, err := s.db.Query(`WITH me AS (
 			SELECT mp.match_id, mp.participant_id, mp.team_id, `+laneSQL("mp")+` AS lane, `+roleSQL("mp")+` AS role, mp.win,
 				mp.kills, mp.deaths, mp.assists, mp.dmg_to_champions, m.game_id, m.created_at, m.duration_s,
+				COALESCE(mp.wards_placed,0) AS wp, COALESCE(mp.wards_killed,0) AS wk, COALESCE(mp.control_wards,0) AS cw, COALESCE(mp.vision_score,0) AS vs,
 				(SELECT o.participant_id FROM match_participant o WHERE o.match_id = mp.match_id AND o.team_id <> mp.team_id
 					AND ((COALESCE(mp.position,'') <> '' AND o.position = mp.position)
 						OR (COALESCE(mp.position,'') = '' AND o.lane = mp.lane AND o.role = mp.role AND mp.lane NOT IN ('', 'NONE')))
@@ -186,7 +192,8 @@ func (s *Store) ChampMatches(championID int) ([]ChampMatchRow, error) {
 			COALESCE((SELECT CASE WHEN a.tag_line <> '' THEN a.game_name || '#' || a.tag_line ELSE a.game_name END
 				FROM player_alias a WHERE a.puuid = o.puuid ORDER BY a.last_seen DESC LIMIT 1), ''),
 			fm.total_gold IS NOT NULL AND fo.total_gold IS NOT NULL, COALESCE(fm.total_gold,0) - COALESCE(fo.total_gold,0),
-			me.kills, me.deaths, me.assists, me.dmg_to_champions
+			me.kills, me.deaths, me.assists, me.dmg_to_champions, me.wp, me.wk, me.cw, me.vs,
+			o.participant_id IS NOT NULL, COALESCE(o.wards_placed,0), COALESCE(o.wards_killed,0), COALESCE(o.control_wards,0), COALESCE(o.vision_score,0)
 		FROM me
 		LEFT JOIN match_participant o ON o.match_id = me.match_id AND o.participant_id = me.opp
 		LEFT JOIN timeline_frame fm ON fm.match_id = me.match_id AND fm.participant_id = me.participant_id AND fm.minute = 10
@@ -200,13 +207,14 @@ func (s *Store) ChampMatches(championID int) ([]ChampMatchRow, error) {
 	for rows.Next() {
 		var r ChampMatchRow
 		var created int64
-		var win, has int
+		var win, has, hasOpp int
 		if err := rows.Scan(&r.GameID, &r.MatchID, &created, &r.DurationS, &win, &r.Lane, &r.Role, &r.LaneOpp, &r.OppPUUID, &r.OppRiotID,
-			&has, &r.GD10, &r.Kills, &r.Deaths, &r.Assists, &r.DmgChampion); err != nil {
+			&has, &r.GD10, &r.Kills, &r.Deaths, &r.Assists, &r.DmgChampion, &r.Wards, &r.WardsKilled, &r.Control, &r.Vision,
+			&hasOpp, &r.OppWards, &r.OppWardsKilled, &r.OppControl, &r.OppVision); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		r.CreatedAt, r.Win, r.HasGD10 = time.Unix(created, 0), win == 1, has == 1
+		r.CreatedAt, r.Win, r.HasGD10, r.HasOpp = time.Unix(created, 0), win == 1, has == 1, hasOpp == 1
 		idx[r.MatchID] = len(out)
 		out = append(out, r)
 	}

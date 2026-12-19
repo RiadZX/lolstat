@@ -172,9 +172,9 @@ func (a *App) statusStrip() string {
 	default:
 		segs = append(segs, seg{cs("○ ", cDim, false) + cs("client offline", cDim, false), 1})
 	}
-	if r, ok := a.ctx.SoloRank(); ok && r.Tier != "" {
+	if r, ok := a.ctx.Rank(); ok && r.Tier != "" {
 		tc := hex(string(a.ctx.Theme.Tier(r.Tier)))
-		label := " " + r.Tier
+		label := " " + pages.QueueShort(a.ctx.RankQueue()) + " · " + r.Tier
 		if r.Division != "" && r.Tier != "MASTER" && r.Tier != "GRANDMASTER" && r.Tier != "CHALLENGER" {
 			label += " " + r.Division
 		}

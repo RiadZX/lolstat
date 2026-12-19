@@ -134,7 +134,7 @@ type tickMsg struct{}
 type dataMsg struct {
 	games  []model.Game
 	net    []model.NetSession
-	rank   []model.RankEntry
+	rank   map[string][]model.RankEntry
 	champs map[int]string
 	items  map[int]string
 	counts store.Counts
@@ -151,7 +151,10 @@ func load(st *store.Store) tea.Cmd {
 		var d dataMsg
 		d.games, _ = st.Games()
 		d.net, _ = st.NetSessions()
-		d.rank, _ = st.RankHistory("RANKED_SOLO_5x5")
+		d.rank = map[string][]model.RankEntry{}
+		for _, q := range []string{"RANKED_SOLO_5x5", "RANKED_FLEX_SR"} {
+			d.rank[q], _ = st.RankHistory(q)
+		}
 		d.champs, _ = st.Names("champion")
 		d.items, _ = st.Names("item")
 		d.counts = st.Counts()
@@ -240,7 +243,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dataMsg:
 		a.ctx.AllGames = m.games
 		a.ctx.NetSessions = m.net
-		a.ctx.RankHist = m.rank
+		a.ctx.RankHists = m.rank
 		a.ctx.ChampNames = m.champs
 		a.ctx.ItemNames = m.items
 		a.ctx.Counts = m.counts
@@ -278,6 +281,23 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case bus.Client:
 		a.ctx.Client = m
 		return a, nil
+
+	case bus.ChampSelect:
+		was := a.ctx.Draft
+		if !m.Active {
+			a.ctx.Draft = nil
+			return a, nil
+		}
+		cs := m.State
+		a.ctx.Draft = &cs
+		if was == nil && a.autoLive {
+			for i, p := range a.pages {
+				if p.Title() == "Draft" {
+					a.active, a.stack = i, nil
+				}
+			}
+		}
+		return a, a.broadcast(msg)
 
 	case bus.Net:
 		n := m

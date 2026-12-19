@@ -326,16 +326,25 @@ links by PUUID and names are only labels.
 
 | table | key | notes |
 |---|---|---|
-| `match` | match_id (`EUW1_123…`, same form as Riot's match-v5) | queue, map, mode, version, patch, season, created_at, duration_s |
+| `match` | match_id (`EUW1_123…`, same form as Riot's match-v5) | queue, map, mode, version, patch, season, created_at (unix seconds), duration_s, `remake` (1 when the game ended in an early surrender or ran under 4 minutes; excluded from every win rate) |
 | `match_team` | match_id, team_id (100 blue, 200 red) | win, firsts (blood, tower, baron, dragon, inhib, herald), objective counts |
 | `match_ban` | match_id, team_id, pick_turn | banned champion |
-| `match_participant` | match_id, participant_id | all 10 players: puuid, champion, lane/role, spells, runes (`perks` JSON), items (JSON), ~30 stat columns, and `stats`: the **complete** stats object as JSON |
+| `match_participant` | match_id, participant_id | all 10 players: puuid, champion, `position` (TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY: see below), lane/role (the client's own guess, often wrong), spells, runes (`perks` JSON), items (JSON), ~30 stat columns, and `stats`: the **complete** stats object as JSON |
 | `timeline_frame` | match_id, minute, participant_id | level, xp, current/total gold, minion and jungle CS, map position |
 | `timeline_event` | match_id, seq | type, timestamp, participant/killer/victim/team, item, skill, position, and `detail`: the full event JSON |
 
-Event types include `CHAMPION_KILL`, `ITEM_PURCHASED`, `ITEM_SOLD`, `ITEM_UNDO`,
-`SKILL_LEVEL_UP`, `WARD_PLACED`, `WARD_KILL`, `BUILDING_KILL`,
-`ELITE_MONSTER_KILL` and others. The full JSON is always kept in `detail`.
+The League client's match timeline only holds `CHAMPION_KILL`,
+`ELITE_MONSTER_KILL` and `BUILDING_KILL`. It has no item, skill or ward events.
+The full JSON is always kept in `detail`. Item buys and skill order exist only
+for games lolstat watched live: they are rebuilt from `live_player_snapshot`
+(items every 5 s) and `snapshots.skills` (your Q/W/E/R levels).
+
+**Position.** The client's `timeline.lane`/`role` guess is wrong in about a
+third of games. In role-select queues (Solo/Duo, Flex, Draft, Clash, Swiftplay)
+the client lists each team in order TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY, so
+`position` comes from that order (checked against Smite holders: 48 of 48).
+In other queues it is picked from evidence (Smite, jungle CS, support item,
+spells). ARAM gets no position.
 
 ### Champion select
 
@@ -349,7 +358,7 @@ the client hides.
 | table | notes |
 |---|---|
 | `live_sessions` | one row per game watched live; `game_id` links to `match` once details arrive |
-| `snapshots` | the user's own state every 5 s (gold, CS, KDA, team item gold) |
+| `snapshots` | the user's own state every 5 s (gold, CS, KDA, team item gold, `skills`: Q/W/E/R levels as JSON) |
 | `live_player` | all 10 players: Riot ID, champion, team, position, skin, spells, keystone and rune trees |
 | `live_player_snapshot` | all 10 players every 5 s: level, KDA, CS, ward score, item gold, items, dead/respawn |
 | `events` | live events (kills, objectives) |
@@ -387,12 +396,12 @@ ORDER BY times_met DESC;
 -- My win rate against each enemy champion
 SELECT c.name, COUNT(*) AS games, ROUND(AVG(e.i_won) * 100) AS win_pct
 FROM v_encounter e JOIN names c ON c.kind = 'champion' AND c.id = e.champion_id
-WHERE e.relation = 'enemy' GROUP BY c.name HAVING games >= 3 ORDER BY win_pct;
+WHERE e.relation = 'enemy' GROUP BY c.name -- v_encounter already leaves remakes out HAVING games >= 3 ORDER BY win_pct;
 
 -- Gold difference to my lane opponent at 10 minutes
 SELECT me.match_id, fm.total_gold - fo.total_gold AS gold_diff_10
 FROM v_my_participation me
-JOIN match_participant opp ON opp.match_id = me.match_id AND opp.team_id <> me.team_id AND opp.lane = me.lane AND opp.role = me.role
+JOIN match_participant opp ON opp.match_id = me.match_id AND opp.team_id <> me.team_id AND opp.position = me.position
 JOIN timeline_frame fm ON fm.match_id = me.match_id AND fm.participant_id = me.participant_id AND fm.minute = 10
 JOIN timeline_frame fo ON fo.match_id = me.match_id AND fo.participant_id = opp.participant_id AND fo.minute = 10;
 

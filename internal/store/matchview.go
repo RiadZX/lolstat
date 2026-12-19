@@ -184,11 +184,13 @@ func (s *Store) gameByID(id int64) (model.Game, bool) {
 	var created, dur int64
 	var win int
 	var items string
+	var remake int
 	err := s.db.QueryRow(`SELECT game_id, created_at, duration, queue_id, COALESCE(mode,''), champion_id, COALESCE(champion,''), win,
-		kills, deaths, assists, cs, gold, damage, damage_taken, vision, level, COALESCE(lane,''), COALESCE(role,''), COALESCE(items,'[]'),
+		kills, deaths, assists, cs, gold, damage, damage_taken, vision, level, `+gamesCols+`, COALESCE(items,'[]'),
 		multikill, spell1, spell2 FROM games WHERE game_id=?`, id).Scan(&g.GameID, &created, &dur, &g.QueueID, &g.Mode,
 		&g.ChampionID, &g.Champion, &win, &g.Kills, &g.Deaths, &g.Assists, &g.CS, &g.Gold, &g.Damage, &g.DamageTaken,
-		&g.Vision, &g.Level, &g.Lane, &g.Role, &items, &g.MultiKill, &g.Spell1, &g.Spell2)
+		&g.Vision, &g.Level, &g.Lane, &g.Role, &remake, &items, &g.MultiKill, &g.Spell1, &g.Spell2)
+	g.Remake = remake == 1
 	if err != nil {
 		return g, false
 	}

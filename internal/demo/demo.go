@@ -54,6 +54,7 @@ type Sim struct {
 	nextAt   time.Time
 	finished []lcu.Match
 	details  map[int64][2][]byte
+	draft    *simDraft // the champion select before the next game
 	lp       int
 	tier     string
 	div      int // 0=IV .. 3=I
@@ -67,7 +68,7 @@ func New() *Sim {
 		speed = v // e.g. 200 to play a whole match in seconds
 	}
 	return &Sim{rng: rand.New(rand.NewSource(time.Now().UnixNano())), speed: speed, tier: "GOLD", div: 1, lp: 42, wins: 61, losses: 55,
-		nextAt: time.Now().Add(3 * time.Second)}
+		nextAt: time.Now().Add(draftLength + 2*time.Second)}
 }
 
 type simEvent struct {
@@ -110,7 +111,11 @@ func (s *Sim) newGame() *simGame {
 		if i%5 == 4 {
 			cs = 1.2
 		}
-		g.players = append(g.players, simPlayer{champ: champions[perm[i]], name: name, team: team, csRate: cs, gpm: 330 + s.rng.Float64()*150})
+		champ := champions[perm[i]]
+		if s.draft != nil {
+			champ = s.draft.liveOrder()[i]
+		}
+		g.players = append(g.players, simPlayer{champ: champ, name: name, team: team, csRate: cs, gpm: 330 + s.rng.Float64()*150})
 	}
 	g.win = s.rng.Float64() < 0.55
 	// kills: winners get more
@@ -155,6 +160,7 @@ func (s *Sim) AllGameData(_ context.Context) (*liveclient.AllGameData, error) {
 			return nil, liveclient.ErrNotInGame
 		}
 		s.game = s.newGame()
+		s.draft = nil
 	}
 	g := s.game
 	t := now.Sub(g.start).Seconds() * s.speed
@@ -307,10 +313,18 @@ func (s *Sim) Frame(t float64) *liveclient.AllGameData {
 
 // ---- ClientSource ----
 
-// GetRaw serves match documents and timelines for finished demo games.
+// GetRaw serves match documents and timelines for finished demo games, and
+// the champion select session before each game.
 func (s *Sim) GetRaw(_ context.Context, path string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if path == "/lol-champ-select/v1/session" {
+		p := s.draftProgress(time.Now())
+		if p < 0 {
+			return nil, fmt.Errorf("%s: HTTP 404", path)
+		}
+		return s.draft.session(p, s.nextAt), nil
+	}
 	for prefix, idx := range map[string]int{"/lol-match-history/v1/games/": 0, "/lol-match-history/v1/game-timelines/": 1} {
 		if strings.HasPrefix(path, prefix) {
 			id, _ := strconv.ParseInt(strings.TrimPrefix(path, prefix), 10, 64)
@@ -334,6 +348,9 @@ func (s *Sim) GameflowPhase(context.Context) (string, error) {
 	defer s.mu.Unlock()
 	if s.game != nil {
 		return "InProgress", nil
+	}
+	if s.draftProgress(time.Now()) >= 0 {
+		return "ChampSelect", nil
 	}
 	return "Lobby", nil
 }

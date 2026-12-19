@@ -40,11 +40,12 @@ type Context struct {
 	ItemNames  map[int]string
 
 	Client      bus.Client
-	Live        *bus.Live // nil when no game is running
-	Net         *bus.Net  // network samples of the game in progress
+	Live        *bus.Live          // nil when no game is running
+	Draft       *model.ChampSelect // champion select in progress, nil otherwise
+	Net         *bus.Net           // network samples of the game in progress
 	Benchmark   store.Benchmark
 	NetSessions []model.NetSession
-	RankHist    []model.RankEntry
+	RankHists   map[string][]model.RankEntry // by queue: RANKED_SOLO_5x5, RANKED_FLEX_SR
 	Counts      store.Counts
 	Logs        []bus.Log
 	Blink       bool // toggles every half second, for live indicators
@@ -53,17 +54,49 @@ type Context struct {
 // ApplyFilter recomputes Games from AllGames.
 func (c *Context) ApplyFilter() { c.Games = analytics.Filter(c.AllGames, c.Filter) }
 
-// SoloRank returns the current solo queue rank, if known.
-func (c *Context) SoloRank() (model.RankEntry, bool) {
+// RankQueue is the ranked queue the dashboard shows: the one the queue filter
+// selects, otherwise the queue of the most recent ranked game.
+func (c *Context) RankQueue() string {
+	switch c.Filter {
+	case analytics.FilterSolo:
+		return "RANKED_SOLO_5x5"
+	case analytics.FilterFlex:
+		return "RANKED_FLEX_SR"
+	}
+	for _, g := range c.AllGames {
+		switch g.QueueID {
+		case 420:
+			return "RANKED_SOLO_5x5"
+		case 440:
+			return "RANKED_FLEX_SR"
+		}
+	}
+	return "RANKED_SOLO_5x5"
+}
+
+// RankHistFor returns the recorded rank history of the shown queue.
+func (c *Context) RankHistFor() []model.RankEntry { return c.RankHists[c.RankQueue()] }
+
+// Rank returns the current rank in the shown queue, if known.
+func (c *Context) Rank() (model.RankEntry, bool) {
+	q := c.RankQueue()
 	for _, r := range c.Client.Ranks {
-		if r.Queue == "RANKED_SOLO_5x5" {
+		if r.Queue == q && r.Tier != "" && r.Tier != "NONE" {
 			return r, true
 		}
 	}
-	if n := len(c.RankHist); n > 0 {
-		return c.RankHist[n-1], true
+	if h := c.RankHists[q]; len(h) > 0 {
+		return h[len(h)-1], true
 	}
 	return model.RankEntry{}, false
+}
+
+// QueueShort labels a ranked queue: SOLO or FLEX.
+func QueueShort(q string) string {
+	if q == "RANKED_FLEX_SR" {
+		return "FLEX"
+	}
+	return "SOLO"
 }
 
 // Messages pages can use to load extra data lazily.

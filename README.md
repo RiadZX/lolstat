@@ -351,14 +351,16 @@ washed out (some terminals don't announce truecolor support), set
 
 ## Pages
 
-1. **Overview**: profile, rank, headline stats with last-10 deltas, form, rolling win rate, LP chart, top champions, recent games, insights
-2. **Live**: switches on automatically in game; scoreboard with item-gold bars, your champion's stats, CS against your own average at the same minute, charts for CS, gold lead and gold, kill feed and live ping
-3. **Champions**: sortable table and per-champion detail
-4. **History**: every game, compared with your averages, plus a minute-by-minute chart for games lolstat watched live
+1. **Overview**: profile, rank (Solo or Flex, whichever you play or filter), headline stats with last-10 deltas, form, rolling win rate, LP chart, top champions, recent games, insights
+2. **Live**: switches on automatically in game; scoreboard with item-gold bars, your record against each enemy champion and with each ally, players you've met before, your champion's stats, CS against your own average at the same minute, kill feed and live ping
+3. **Champions**: sortable table and per-champion deep dive: lane matchups, build order, vision (wards placed/killed/control vs your lane opponent), recent games
+4. **History**: every game; open one for scoreboard, map, timeline and build
 5. **Trends**: rolling win rate, KDA, CS/min and damage/min, plus win rate by time of day, weekday, game length and role
 6. **Network**: connection quality for every match, from League's own logs
+7. **Players**: everyone you've played with or against
+8. **Draft**: switches on automatically in champion select. Your pool for your position ranked by record (best fit ★, taken picks struck out), your record with each ally's champion and against each enemy pick (overall and in lane), your recent games on the champion you hover, and ban ideas from the lane opponents you lose to most
 
-Keys: `tab`/`1-6` switch pages, `f` queue filter, `r` sync now, `?` help, `q` quit.
+Keys: `tab`/`1-8` switch pages, `f` queue filter, `r` sync now, `?` help, `q` quit.
 Mouse: click tabs, scroll lists.
 
 ## Layout

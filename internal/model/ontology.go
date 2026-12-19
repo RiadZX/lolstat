@@ -118,11 +118,45 @@ type TimelineEvent struct {
 // ChampSelect is the final state of champion select as the client showed it.
 // Names the client hides (enemies, ranked teammates) are never revealed.
 type ChampSelect struct {
-	GameID  int64
-	QueueID int
-	MyCell  int
-	Actions []ChampSelectAction
-	Members []ChampSelectMember
+	GameID     int64
+	QueueID    int
+	MyCell     int
+	Phase      string // timer phase: PLANNING, BAN_PICK, FINALIZATION, GAME_STARTING
+	TimeLeftMs int64  // time left in the phase
+	Actions    []ChampSelectAction
+	Members    []ChampSelectMember
+}
+
+// Me returns the user's own member entry, if present.
+func (c ChampSelect) Me() (ChampSelectMember, bool) {
+	for _, m := range c.Members {
+		if m.Team == 1 && m.CellID == c.MyCell {
+			return m, true
+		}
+	}
+	return ChampSelectMember{}, false
+}
+
+// Champion is the member's locked champion, else the one they are hovering.
+func (m ChampSelectMember) Champion() (id int, locked bool) {
+	if m.ChampionID != 0 {
+		return m.ChampionID, true
+	}
+	return m.Intent, false
+}
+
+// Bans lists the completed bans of both teams.
+func (c ChampSelect) Bans() (mine, theirs []int) {
+	for _, a := range c.Actions {
+		if a.Type == "ban" && a.Completed && a.ChampionID != 0 {
+			if a.Ally {
+				mine = append(mine, a.ChampionID)
+			} else {
+				theirs = append(theirs, a.ChampionID)
+			}
+		}
+	}
+	return mine, theirs
 }
 
 type ChampSelectAction struct {
@@ -143,6 +177,7 @@ type ChampSelectMember struct {
 	Spell2     int
 	Position   string
 	PUUID      string // empty when the client hides it
+	Intent     int    // champion being hovered (championPickIntent), 0 if none
 }
 
 // LivePlayer is one player as the live game API describes them.

@@ -22,11 +22,13 @@ type Live struct {
 	intel    map[string]store.Intel // by Riot ID as the live API reports it
 	intelFor int64                  // session the lookup belongs to
 	pending  bool
+	champs   store.DraftIntel // your record against / with each champion in this game
 }
 
 type liveIntelLoaded struct {
 	session int64
 	intel   map[string]store.Intel
+	champs  store.DraftIntel
 }
 
 func NewLive() *Live { return &Live{} }
@@ -45,7 +47,7 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 			p.chart = (p.chart + 1) % len(liveCharts)
 		}
 	case liveIntelLoaded:
-		p.intel, p.intelFor, p.pending = m.intel, m.session, false
+		p.intel, p.intelFor, p.pending, p.champs = m.intel, m.session, false, m.champs
 	}
 	if ctx.Live == nil || ctx.Live.Data == nil || ctx.Store == nil || p.pending {
 		return nil
@@ -63,6 +65,25 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 	if len(ids) == 0 {
 		return nil
 	}
+	// champion ids for the record against each enemy champion
+	byName := map[string]int{}
+	for id, n := range ctx.ChampNames {
+		byName[n] = id
+	}
+	var allies, enemies []int
+	pos, mine := "", 0
+	if me := ctx.Live.Data.Me(); me != nil {
+		pos, mine = me.Position, byName[me.ChampionName]
+		for _, pl := range ctx.Live.Data.AllPlayers {
+			if pl.Team == me.Team {
+				if pl.RiotID != me.RiotID {
+					allies = append(allies, byName[pl.ChampionName])
+				}
+			} else {
+				enemies = append(enemies, byName[pl.ChampionName])
+			}
+		}
+	}
 	p.pending = true
 	st := ctx.Store
 	return func() tea.Msg {
@@ -70,7 +91,8 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 		if in == nil {
 			in = map[string]store.Intel{}
 		}
-		return liveIntelLoaded{session: sess, intel: in}
+		champs, _ := st.DraftIntel(pos, mine, allies, enemies, nil)
+		return liveIntelLoaded{session: sess, intel: in, champs: champs}
 	}
 }
 
@@ -131,13 +153,34 @@ func (p *Live) View(ctx *Context, width, height int) string {
 		sb = append(sb, style.Render(label))
 		players := d.Team(team)
 		sort.SliceStable(players, func(i, j int) bool { return posRank(players[i].Position) < posRank(players[j].Position) })
+		// your record against each enemy champion (and with each ally's), when wide enough
+		recW := 0
+		if sw >= 100 {
+			recW = 12
+		}
+		byName := map[string]int{}
+		for id, n := range ctx.ChampNames {
+			byName[n] = id
+		}
 		for _, pl := range players {
 			isMe := me != nil && pl.RiotID == me.RiotID && pl.SummonerName == me.SummonerName
 			badge := ""
 			if in, ok := p.intel[pl.RiotID]; ok && !isMe && p.intelFor == ctx.Live.SessionID {
 				badge = metBadge(t, in.Games)
 			}
-			sb = append(sb, w.Fit(playerLine(ctx, pl, isMe, maxGold, sw-5), sw-5)+" "+w.FitRight(badge, 4))
+			rec := ""
+			if recW > 0 && !isMe && p.intelFor == ctx.Live.SessionID {
+				r := p.champs.WithAlly[byName[pl.ChampionName]]
+				prefix := "with "
+				if team != myTeam {
+					r, prefix = p.champs.VsAny[byName[pl.ChampionName]], "vs "
+				}
+				if r.Games > 0 {
+					rec = t.Faint.Render(prefix) + lipgloss.NewStyle().Foreground(wrColor(t, r.WinRate(), r.Games)).Render(itoa(r.Wins)+"-"+itoa(r.Games-r.Wins))
+				}
+			}
+			lw := sw - 5 - recW
+			sb = append(sb, w.Fit(playerLine(ctx, pl, isMe, maxGold, lw), lw)+w.FitRight(rec, recW)+" "+w.FitRight(badge, 4))
 		}
 	}
 	scoreboard := w.Panel(t, "Scoreboard", strings.Join(sb, "\n"), cols[0], top, false)

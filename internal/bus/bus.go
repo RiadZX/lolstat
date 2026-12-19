@@ -29,6 +29,13 @@ type Client struct {
 	Ranks     []model.RankEntry
 }
 
+// ChampSelect is sent about once a second during champion select, and once
+// with Active false when it ends.
+type ChampSelect struct {
+	Active bool
+	State  model.ChampSelect
+}
+
 // DataChanged means stored data changed and views should reload.
 type DataChanged struct{ Reason string }
 
