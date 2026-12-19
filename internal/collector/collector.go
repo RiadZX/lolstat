@@ -16,6 +16,7 @@ import (
 	"github.com/RiadZX/lolstat/internal/config"
 	"github.com/RiadZX/lolstat/internal/ingest"
 	"github.com/RiadZX/lolstat/internal/model"
+	"github.com/RiadZX/lolstat/internal/scout"
 	"github.com/RiadZX/lolstat/internal/source/lcu"
 	"github.com/RiadZX/lolstat/internal/source/liveclient"
 	"github.com/RiadZX/lolstat/internal/source/netlog"
@@ -155,6 +156,7 @@ func (c *Collector) liveLoop(ctx context.Context) {
 				c.logf(true, "store: %v", err)
 			}
 			c.logf(false, "Game detected: %s on %s", champ, d.GameData.GameMode)
+			go c.scoutGame(ctx, id, d)
 		}
 		lastData = d
 		if gt-lastRaw >= 60 {
@@ -294,6 +296,20 @@ func (c *Collector) syncNames(ctx context.Context) {
 			}
 		}
 		_ = c.st.SaveNames("item", m)
+	}
+	// item classes (finished, boots, component...) from the raw items.json
+	if raw, err := c.client.GetRaw(ctx, "/lol-game-data/assets/v1/items.json"); err == nil {
+		_ = ingest.Raw(c.st, ingest.SrcGameData, "item", raw, time.Now())
+		var list []lcu.ItemAsset
+		if json.Unmarshal(raw, &list) == nil {
+			cl := map[int]string{}
+			for _, x := range list {
+				if x.ID > 0 {
+					cl[x.ID] = x.Class()
+				}
+			}
+			_ = c.st.SaveNames("item_class", cl)
+		}
 	}
 	// More reference data: kept raw, and as id -> name where the shape is simple.
 	refs := []struct{ kind, path, listKey string }{
@@ -536,5 +552,23 @@ func (c *Collector) draftLoop(ctx context.Context) {
 			c.sink(bus.ChampSelect{Active: false})
 		}
 		active = inDraft
+	}
+}
+
+// scoutGame looks up the other nine players through the client, one at a
+// time, and keeps every response raw.
+func (c *Collector) scoutGame(ctx context.Context, session int64, d *liveclient.AllGameData) {
+	me := d.Me()
+	for _, pl := range d.AllPlayers {
+		if pl.IsBot || pl.RiotID == "" || me != nil && pl.RiotID == me.RiotID {
+			continue
+		}
+		if ctx.Err() != nil || !c.client.Running() {
+			return
+		}
+		p := scout.Lookup(ctx, c.client, pl.RiotID, 20, func(kind, key string, raw []byte) {
+			_ = ingest.Raw(c.st, "lcu.scout."+kind, key, raw, time.Now())
+		})
+		c.sink(bus.Scout{SessionID: session, Player: p})
 	}
 }

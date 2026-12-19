@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/RiadZX/lolstat/internal/bus"
 	"github.com/RiadZX/lolstat/internal/demo"
 	"github.com/RiadZX/lolstat/internal/model"
+	"github.com/RiadZX/lolstat/internal/scout"
 	"github.com/RiadZX/lolstat/internal/store"
 	"github.com/RiadZX/lolstat/internal/ui/pages"
 	"github.com/RiadZX/lolstat/internal/ui/theme"
@@ -77,7 +79,8 @@ func TestRenderAllPages(t *testing.T) {
 	}
 
 	// a live game, 14 simulated minutes in
-	d := demo.New().Frame(14 * 60)
+	sim := demo.New()
+	d := sim.Frame(14 * 60)
 	var snaps []model.Snapshot
 	for gt := 5.0; gt <= 14*60; gt += 5 {
 		snaps = append(snaps, model.Snapshot{GameTime: gt, CS: int(gt / 60 * 7), Gold: 300 + gt, TeamItemGold: int(gt * 20), EnemyItemGold: int(gt*19 + 300)})
@@ -95,6 +98,21 @@ func TestRenderAllPages(t *testing.T) {
 	feed(benchMsg(store.Benchmark{Samples: 12, CS: 80, Gold: 900}))
 	app.active = 1
 	render("live_ingame")
+
+	// the lobby scout: every other player looked up through the (simulated) client
+	for _, pl := range d.AllPlayers {
+		if me := d.Me(); me != nil && pl.RiotID == me.RiotID {
+			continue
+		}
+		sp := scout.Lookup(context.Background(), sim, pl.RiotID, 20, func(string, string, []byte) {})
+		if sp.Err != "" || len(sp.Games) != 20 {
+			t.Fatalf("scout %s: err %q, %d games", pl.RiotID, sp.Err, len(sp.Games))
+		}
+		feed(bus.Scout{SessionID: 999, Player: sp})
+	}
+	feed(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	render("live_scout")
+	feed(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
 
 	// help overlay and the filter
 	app.showHelp = true

@@ -5,6 +5,7 @@ package bus
 
 import (
 	"github.com/RiadZX/lolstat/internal/model"
+	"github.com/RiadZX/lolstat/internal/scout"
 	"github.com/RiadZX/lolstat/internal/source/liveclient"
 )
 
@@ -34,6 +35,13 @@ type Client struct {
 type ChampSelect struct {
 	Active bool
 	State  model.ChampSelect
+}
+
+// Scout is one other player of the live game, looked up through the client.
+// One is sent per player as the lookups finish.
+type Scout struct {
+	SessionID int64
+	Player    scout.Player
 }
 
 // DataChanged means stored data changed and views should reload.

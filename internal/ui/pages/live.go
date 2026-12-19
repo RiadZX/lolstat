@@ -7,6 +7,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/RiadZX/lolstat/internal/analytics"
+	"github.com/RiadZX/lolstat/internal/source/lcu"
 	"github.com/RiadZX/lolstat/internal/source/liveclient"
 	"github.com/RiadZX/lolstat/internal/source/netlog"
 	"github.com/RiadZX/lolstat/internal/store"
@@ -16,26 +18,29 @@ import (
 // Live shows the game in progress: scoreboard, your champion, gold and CS
 // against your own history, the kill feed and your ping.
 type Live struct {
-	chart int // which chart is shown in the trend panel
+	chart int  // which chart is shown in the trend panel
+	scout bool // scoreboard shows the scouted rank and form of each player
 
 	// players met in earlier games, looked up once per live session
 	intel    map[string]store.Intel // by Riot ID as the live API reports it
 	intelFor int64                  // session the lookup belongs to
 	pending  bool
-	champs   store.DraftIntel // your record against / with each champion in this game
+	champs   store.DraftIntel      // your record against / with each champion in this game
+	past     []store.ChampMatchRow // your earlier games on the champion you play now
 }
 
 type liveIntelLoaded struct {
 	session int64
 	intel   map[string]store.Intel
 	champs  store.DraftIntel
+	past    []store.ChampMatchRow
 }
 
 func NewLive() *Live { return &Live{} }
 
 func (p *Live) Title() string { return "Live" }
 func (p *Live) Help() []Binding {
-	return []Binding{{"c", "switch chart"}}
+	return []Binding{{"c", "switch chart"}, {"s", "scout players"}}
 }
 
 var liveCharts = []string{"CS", "Gold lead (items)", "Your gold"}
@@ -43,11 +48,14 @@ var liveCharts = []string{"CS", "Gold lead (items)", "Your gold"}
 func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 	switch m := msg.(type) {
 	case tea.KeyMsg:
-		if m.String() == "c" {
+		switch m.String() {
+		case "c":
 			p.chart = (p.chart + 1) % len(liveCharts)
+		case "s":
+			p.scout = !p.scout
 		}
 	case liveIntelLoaded:
-		p.intel, p.intelFor, p.pending, p.champs = m.intel, m.session, false, m.champs
+		p.intel, p.intelFor, p.pending, p.champs, p.past = m.intel, m.session, false, m.champs, m.past
 	}
 	if ctx.Live == nil || ctx.Live.Data == nil || ctx.Store == nil || p.pending {
 		return nil
@@ -92,7 +100,11 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 			in = map[string]store.Intel{}
 		}
 		champs, _ := st.DraftIntel(pos, mine, allies, enemies, nil)
-		return liveIntelLoaded{session: sess, intel: in, champs: champs}
+		var past []store.ChampMatchRow
+		if mine != 0 {
+			past, _ = st.ChampMatches(mine)
+		}
+		return liveIntelLoaded{session: sess, intel: in, champs: champs, past: past}
 	}
 }
 
@@ -180,10 +192,25 @@ func (p *Live) View(ctx *Context, width, height int) string {
 				}
 			}
 			lw := sw - 5 - recW
+			if p.scout {
+				sb = append(sb, w.Fit(scoutLine(ctx, pl, isMe, lw+recW), lw+recW)+" "+w.FitRight(badge, 4))
+				continue
+			}
 			sb = append(sb, w.Fit(playerLine(ctx, pl, isMe, maxGold, lw), lw)+w.FitRight(rec, recW)+" "+w.FitRight(badge, 4))
 		}
 	}
-	scoreboard := w.Panel(t, "Scoreboard", strings.Join(sb, "\n"), cols[0], top, false)
+	sbTitle, sbNote := "Scoreboard", "s: scout"
+	if p.scout {
+		n := 0
+		if ctx.ScoutFor == ctx.Live.SessionID {
+			n = len(ctx.Scout)
+		}
+		sbTitle, sbNote = "Scout · rank & last 20 games", "s: back · "+itoa(n)+"/9 looked up"
+	}
+	if sw > 60 {
+		sbTitle += "  ·  " + sbNote
+	}
+	scoreboard := w.Panel(t, sbTitle, strings.Join(sb, "\n"), cols[0], top, false)
 
 	// ---- my champion ----
 	cw, _ := w.Inner(cols[1], top)
@@ -222,7 +249,7 @@ func (p *Live) View(ctx *Context, width, height int) string {
 	champ := w.Panel(t, "You", strings.Join(mc, "\n"), cols[1], top, false)
 
 	// ---- trend chart ----
-	bcols := w.Split(width, 9, 6, 5)
+	bcols := w.Split(width, 6, 6, 5, 4)
 	chw, chh := w.Inner(bcols[0], bot)
 	var vals []float64
 	color := t.Teal
@@ -257,7 +284,7 @@ func (p *Live) View(ctx *Context, width, height int) string {
 	chart := w.Panel(t, "This game", chartBody, bcols[0], bot, false)
 
 	// ---- kill feed ----
-	fw, fh := w.Inner(bcols[1], bot)
+	fw, fh := w.Inner(bcols[2], bot)
 	evs := d.Events.Events
 	var feed []string
 	for i := len(evs) - 1; i >= 0 && len(feed) < fh; i-- {
@@ -270,10 +297,10 @@ func (p *Live) View(ctx *Context, width, height int) string {
 	if len(feed) == 0 {
 		feed = append(feed, t.Faint.Render("quiet so far…"))
 	}
-	feedP := w.Panel(t, "Feed", strings.Join(feed, "\n"), bcols[1], bot, false)
+	feedP := w.Panel(t, "Feed", strings.Join(feed, "\n"), bcols[2], bot, false)
 
 	// ---- ping ----
-	pw, ph := w.Inner(bcols[2], bot)
+	pw, ph := w.Inner(bcols[3], bot)
 	var ping []string
 	if ctx.Net != nil && len(ctx.Net.Samples) > 0 {
 		s := ctx.Net.Samples
@@ -295,9 +322,10 @@ func (p *Live) View(ctx *Context, width, height int) string {
 	} else {
 		ping = append(ping, t.Faint.Render("Waiting for League's"), t.Faint.Render("network log (every 10 s)"))
 	}
-	pingP := w.Panel(t, "Network", strings.Join(ping, "\n"), bcols[2], bot, false)
+	pingP := w.Panel(t, "Network", strings.Join(ping, "\n"), bcols[3], bot, false)
 
-	return w.Col(header, w.Row(scoreboard, champ), w.Row(chart, feedP, pingP))
+	builds := p.pastBuilds(ctx, me, bcols[1], bot)
+	return w.Col(header, w.Row(scoreboard, champ), w.Row(chart, builds, feedP, pingP))
 }
 
 func (p *Live) waiting(ctx *Context, width, height int) string {
@@ -496,4 +524,204 @@ func lostStr(ctx *Context, n int) string {
 		return ctx.Theme.Win.Render("0")
 	}
 	return ctx.Theme.Warn.Render(itoa(n))
+}
+
+// buildItem reports whether an item belongs in a build summary: finished
+// items and boots. Without the client's item classes, trinkets and
+// components (ids under 3000) are left out.
+func buildItem(ctx *Context, id int) bool {
+	if c, ok := ctx.ItemClass[id]; ok {
+		return c == lcu.ItemFinal || c == lcu.ItemBoots
+	}
+	return id >= 3000 && id != 3340 && id != 3363 && id != 3364
+}
+
+// pastBuilds shows what you built on this champion before: in your games
+// against the current lane opponent, and your usual items, ticking off the
+// ones you own now.
+func (p *Live) pastBuilds(ctx *Context, me *liveclient.Player, width, height int) string {
+	t := ctx.Theme
+	iw, ih := w.Inner(width, height)
+	if me == nil {
+		return w.Panel(t, "Your builds", t.Faint.Render("waiting for your champion…"), width, height, false)
+	}
+	title := "Your builds · " + me.ChampionName
+	if p.intelFor != ctx.Live.SessionID {
+		return w.Panel(t, title, t.Faint.Render("loading…"), width, height, false)
+	}
+	// keep finished items only, so the lists show real builds
+	var rows []store.ChampMatchRow
+	for _, r := range p.past {
+		var items []store.ItemBuy
+		for _, b := range r.Items {
+			if buildItem(ctx, b.ItemID) {
+				items = append(items, b)
+			}
+		}
+		if len(items) > 0 {
+			r.Items = items
+			rows = append(rows, r)
+		}
+	}
+	if len(rows) == 0 {
+		return w.Panel(t, title, t.Faint.Render("No earlier games on "+me.ChampionName+" with a\nknown build yet."), width, height, false)
+	}
+	owned := map[int]bool{}
+	for _, it := range me.Items {
+		owned[it.ItemID] = true
+	}
+	gold := lipgloss.NewStyle().Foreground(t.Gold)
+	itemList := func(r store.ChampMatchRow) string {
+		sep, timed := " · ", false
+		for _, b := range r.Items {
+			if b.TsMs >= 0 {
+				sep, timed = " › ", true
+				break
+			}
+		}
+		if timed {
+			sort.SliceStable(r.Items, func(i, j int) bool { return r.Items[i].TsMs < r.Items[j].TsMs })
+		}
+		var names []string
+		for _, b := range r.Items {
+			names = append(names, itemName(ctx, b.ItemID))
+		}
+		return strings.Join(names, sep)
+	}
+	var lines []string
+
+	// against the current lane opponent
+	byName := map[string]int{}
+	for id, n := range ctx.ChampNames {
+		byName[n] = id
+	}
+	opp := ""
+	if me.Position != "" {
+		for _, pl := range ctx.Live.Data.AllPlayers {
+			if pl.Team != me.Team && pl.Position == me.Position {
+				opp = pl.ChampionName
+			}
+		}
+	}
+	if oppID := byName[opp]; oppID != 0 {
+		var vs []store.ChampMatchRow
+		wins := 0
+		for _, r := range rows {
+			if r.LaneOpp == oppID {
+				vs = append(vs, r)
+				if r.Win {
+					wins++
+				}
+			}
+		}
+		if len(vs) == 0 {
+			lines = append(lines, t.Label.Render("vs ")+t.RedTeam.Render(opp)+t.Faint.Render(" in lane: never before"))
+		} else {
+			lines = append(lines, t.Label.Render("vs ")+t.RedTeam.Render(opp)+t.Label.Render(" in lane  ")+
+				lipgloss.NewStyle().Foreground(wrColor(t, float64(wins)/float64(len(vs)), len(vs))).Render(itoa(wins)+"-"+itoa(len(vs)-wins)))
+			for i, r := range vs {
+				if i == 3 || len(lines) >= ih/2 {
+					break
+				}
+				res, rs := resultCell(t, r.Win)
+				head := rs.Render(w.Fit(res, 5)) + t.Faint.Render(w.Fit(analytics.Ago(r.CreatedAt), 8)) +
+					t.Value.Render(itoa(r.Kills)+"/"+itoa(r.Deaths)+"/"+itoa(r.Assists))
+				lines = append(lines, head)
+				for _, l := range draftWrap(itemList(r), iw-2) {
+					lines = append(lines, "  "+gold.Render(l))
+				}
+			}
+		}
+		lines = append(lines, "")
+	}
+
+	// usual build over all games on the champion
+	stats, n := store.BuildStats(rows, nil)
+	lines = append(lines, t.Label.Render("Usually · "+itoa(n)+" games")+t.Faint.Render("   ✓ = you have it"))
+	for _, s := range store.BuildOrder(stats, 0, 0) {
+		if len(lines) >= ih {
+			break
+		}
+		mark := t.Faint.Render("  ")
+		if owned[s.ItemID] {
+			mark = t.Win.Render("✓ ")
+		}
+		wr := float64(s.Wins) / float64(s.Games)
+		lines = append(lines, mark+gold.Render(w.Fit(itemName(ctx, s.ItemID), iw-15))+
+			t.Value.Render(w.FitRight(pct(s.Share), 5))+
+			lipgloss.NewStyle().Foreground(wrColor(t, wr, s.Games)).Render(w.FitRight(itoa(s.Wins)+"-"+itoa(s.Games-s.Wins), 8)))
+	}
+	return w.Panel(t, title, strings.Join(lines, "\n"), width, height, false)
+}
+
+// scoutLine shows what the client knows about a player: solo rank and
+// season record, form over their last 20 games, and how much they play the
+// champion they are on.
+func scoutLine(ctx *Context, pl liveclient.Player, isMe bool, width int) string {
+	t := ctx.Theme
+	name := t.Value
+	if isMe {
+		name = t.Me
+	}
+	head := name.Render(w.Fit(pl.ChampionName, 11)) + " " + t.Label.Render(w.Fit(pl.Name(), 12)) + " "
+	if width < 95 { // compact: no player name
+		head = name.Render(w.Fit(pl.ChampionName, 11)) + " "
+	}
+	if isMe {
+		return w.Fit(head+t.Faint.Render("you"), width)
+	}
+	sp, ok := ctx.Scout[pl.RiotID]
+	if !ok || ctx.ScoutFor != ctx.Live.SessionID {
+		return w.Fit(head+t.Faint.Render("looking up…"), width)
+	}
+	if sp.Err != "" {
+		return w.Fit(head+t.Faint.Render("— "+sp.Err), width)
+	}
+	rank := t.Faint.Render(w.Fit("unranked", 15))
+	season := w.Fit("", 12)
+	if r, ok := sp.Rank("RANKED_SOLO_5x5"); ok {
+		lbl := map[string]string{"PLATINUM": "Plat", "GRANDMASTER": "GM", "CHALLENGER": "Chall"}[r.Tier]
+		if lbl == "" {
+			lbl = strings.ToUpper(r.Tier[:1]) + strings.ToLower(r.Tier[1:])
+		}
+		if d := map[string]string{"I": "1", "II": "2", "III": "3", "IV": "4"}[r.Division]; d != "" && r.Tier != "MASTER" && r.Tier != "GRANDMASTER" && r.Tier != "CHALLENGER" {
+			lbl += " " + d
+		}
+		rank = lipgloss.NewStyle().Foreground(t.Tier(r.Tier)).Bold(true).Render(w.Fit(lbl+" "+itoa(r.LP)+"LP", 15))
+		if n := r.Wins + r.Losses; n > 0 {
+			wr := float64(r.Wins) / float64(n)
+			season = t.Label.Render(w.FitRight(itoa(r.Wins)+"-"+itoa(r.Losses), 7)) + lipgloss.NewStyle().Foreground(wrColor(t, wr, n)).Render(w.FitRight(pct(wr), 5))
+		}
+	}
+	wins, games := sp.Record(0)
+	form := t.Faint.Render(w.FitRight("—", 6))
+	if games > 0 {
+		form = lipgloss.NewStyle().Foreground(wrColor(t, float64(wins)/float64(games), games)).Render(w.FitRight(itoa(wins)+"-"+itoa(games-wins), 6))
+	}
+	streak := "    "
+	if s := sp.Streak(); s >= 3 {
+		streak = t.Win.Render(w.FitRight("▲"+itoa(s), 4))
+	} else if s <= -3 {
+		streak = t.LossS.Render(w.FitRight("▼"+itoa(-s), 4))
+	}
+	// the champion they are on, in their recent games
+	champ := ""
+	for id, n := range ctx.ChampNames {
+		if n == pl.ChampionName {
+			cw, cg := sp.Record(id)
+			switch {
+			case games == 0:
+			case cg == 0:
+				champ = t.Warn.Render("not in last " + itoa(games))
+			default:
+				champ = t.Label.Render("on it "+itoa(cg)+"/"+itoa(games)+" ") +
+					lipgloss.NewStyle().Foreground(wrColor(t, float64(cw)/float64(cg), cg)).Render(itoa(cw)+"-"+itoa(cg-cw))
+			}
+			break
+		}
+	}
+	if width < 95 { // compact: rank, form, champion; the season record goes
+		return w.Fit(head+rank+form+streak+"  "+champ, width)
+	}
+	return w.Fit(head+rank+season+t.Faint.Render(" │ last 20 ")+form+streak+t.Faint.Render(" │ ")+champ, width)
 }

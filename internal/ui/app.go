@@ -12,6 +12,7 @@ import (
 
 	"github.com/RiadZX/lolstat/internal/bus"
 	"github.com/RiadZX/lolstat/internal/model"
+	"github.com/RiadZX/lolstat/internal/scout"
 	"github.com/RiadZX/lolstat/internal/store"
 	"github.com/RiadZX/lolstat/internal/ui/pages"
 	w "github.com/RiadZX/lolstat/internal/ui/widgets"
@@ -137,6 +138,7 @@ type dataMsg struct {
 	rank   map[string][]model.RankEntry
 	champs map[int]string
 	items  map[int]string
+	itemCl map[int]string
 	counts store.Counts
 }
 
@@ -157,6 +159,7 @@ func load(st *store.Store) tea.Cmd {
 		}
 		d.champs, _ = st.Names("champion")
 		d.items, _ = st.Names("item")
+		d.itemCl, _ = st.Names("item_class")
 		d.counts = st.Counts()
 		return d
 	}
@@ -246,6 +249,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.ctx.RankHists = m.rank
 		a.ctx.ChampNames = m.champs
 		a.ctx.ItemNames = m.items
+		a.ctx.ItemClass = m.itemCl
 		a.ctx.Counts = m.counts
 		a.ctx.ApplyFilter()
 		return a, a.broadcast(msg)
@@ -297,6 +301,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		return a, a.broadcast(msg)
+
+	case bus.Scout:
+		if a.ctx.ScoutFor != m.SessionID || a.ctx.Scout == nil {
+			a.ctx.Scout, a.ctx.ScoutFor = map[string]scout.Player{}, m.SessionID
+		}
+		a.ctx.Scout[m.Player.RiotID] = m.Player
 		return a, a.broadcast(msg)
 
 	case bus.Net:

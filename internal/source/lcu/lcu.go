@@ -238,6 +238,51 @@ type NamedAsset struct {
 	Name string `json:"name"`
 }
 
+// ItemAsset is an entry of the client's items.json, with what is needed to
+// tell finished items from components, consumables and trinkets.
+type ItemAsset struct {
+	ID         int      `json:"id"`
+	Name       string   `json:"name"`
+	PriceTotal int      `json:"priceTotal"`
+	To         []int    `json:"to"`
+	Categories []string `json:"categories"`
+}
+
+// Item classes, stored as the "item_class" names.
+const (
+	ItemFinal      = "final"
+	ItemBoots      = "boots"
+	ItemComponent  = "component" // builds into something else
+	ItemStarter    = "starter"   // cheap end item: Doran's, Dark Seal...
+	ItemConsumable = "consumable"
+	ItemTrinket    = "trinket"
+)
+
+// Class sorts the item into one of the Item* classes.
+func (a ItemAsset) Class() string {
+	has := func(c string) bool {
+		for _, x := range a.Categories {
+			if strings.EqualFold(x, c) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("Trinket") || a.ID == 3340 || a.ID == 3363 || a.ID == 3364:
+		return ItemTrinket
+	case has("Consumable") || has("Vision") && a.PriceTotal <= 100:
+		return ItemConsumable
+	case len(a.To) > 0:
+		return ItemComponent
+	case has("Boots"):
+		return ItemBoots
+	case a.PriceTotal >= 1500:
+		return ItemFinal
+	}
+	return ItemStarter
+}
+
 func (c *Client) Champions(ctx context.Context) ([]NamedAsset, error) {
 	var out []NamedAsset
 	err := c.get(ctx, "/lol-game-data/assets/v1/champion-summary.json", &out)

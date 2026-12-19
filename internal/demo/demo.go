@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -82,6 +83,7 @@ type simPlayer struct {
 	champ  string
 	name   string
 	team   string
+	pos    string // TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY
 	csRate float64
 	gpm    float64
 }
@@ -115,7 +117,17 @@ func (s *Sim) newGame() *simGame {
 		if s.draft != nil {
 			champ = s.draft.liveOrder()[i]
 		}
-		g.players = append(g.players, simPlayer{champ: champ, name: name, team: team, csRate: cs, gpm: 330 + s.rng.Float64()*150})
+		// you (slot 0) play bottom; the rest of your team fills the other roles
+		pos := [...]string{"BOTTOM", "TOP", "JUNGLE", "MIDDLE", "UTILITY", "TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"}[i]
+		g.players = append(g.players, simPlayer{champ: champ, name: name, team: team, pos: pos, csRate: cs, gpm: 330 + s.rng.Float64()*150})
+	}
+	if s.draft == nil { // no champion select ran: you play your main
+		for j := range g.players {
+			if g.players[j].champ == "Jinx" {
+				g.players[j].champ = g.players[0].champ
+			}
+		}
+		g.players[0].champ = "Jinx"
 	}
 	g.win = s.rng.Float64() < 0.55
 	// kills: winners get more
@@ -220,7 +232,7 @@ func (s *Sim) render(g *simGame, t float64) *liveclient.AllGameData {
 		}
 		d.AllPlayers = append(d.AllPlayers, liveclient.Player{
 			ChampionName: p.champ, RiotID: p.name + "#DEMO", SummonerName: p.name, Team: p.team, Level: lvl,
-			IsDead: dead, RespawnTimer: respawn, Position: [...]string{"TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"}[i%5],
+			IsDead: dead, RespawnTimer: respawn, Position: p.pos,
 			Scores: liveclient.Scores{Kills: k[i], Deaths: de[i], Assists: as[i], CreepScore: int(p.csRate * t / 60), WardScore: t / 90 * (0.7 + float64(i%5)*0.15) * map[bool]float64{true: 2.2, false: 1}[i%5 == 4]},
 			Items:  items,
 		})
@@ -318,6 +330,23 @@ func (s *Sim) Frame(t float64) *liveclient.AllGameData {
 func (s *Sim) GetRaw(_ context.Context, path string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if path == "/lol-game-data/assets/v1/items.json" {
+		var out []lcu.ItemAsset
+		for _, it := range itemPool {
+			a := lcu.ItemAsset{ID: it.id, Name: it.name, PriceTotal: 3000}
+			switch demoItemClass(it.id) {
+			case lcu.ItemBoots:
+				a.PriceTotal, a.Categories = 1100, []string{"Boots"}
+			case lcu.ItemComponent:
+				a.PriceTotal, a.To = 400, []int{6672}
+			}
+			out = append(out, a)
+		}
+		return json.Marshal(out)
+	}
+	if b, ok := s.scoutRaw(path); ok {
+		return b, nil
+	}
 	if path == "/lol-champ-select/v1/session" {
 		p := s.draftProgress(time.Now())
 		if p < 0 {
@@ -569,8 +598,13 @@ func seedGames(st *store.Store) error {
 		return err
 	}
 	items := map[int]string{3340: "Stealth Ward"}
+	classes := map[int]string{3340: lcu.ItemTrinket}
 	for _, it := range itemPool {
 		items[it.id] = it.name
+		classes[it.id] = demoItemClass(it.id)
+	}
+	if err := st.SaveNames("item_class", classes); err != nil {
+		return err
 	}
 	return st.SaveNames("item", items)
 }
@@ -583,4 +617,81 @@ func skillsAt(level int) [4]int {
 		lv[order[i]]++
 	}
 	return lv
+}
+
+// demoItemClass sorts the demo items: the finished ones, boots, and the rest
+// are components.
+func demoItemClass(id int) string {
+	switch id {
+	case 6672, 3031, 3094, 3036, 3072:
+		return lcu.ItemFinal
+	case 3006:
+		return lcu.ItemBoots
+	}
+	return lcu.ItemComponent
+}
+
+// scoutRaw answers the player lookups the lobby scout makes, with made-up but
+// stable data per player: rank, and 20 recent games where some players are
+// on their main and some on a champion they never play.
+func (s *Sim) scoutRaw(path string) ([]byte, bool) {
+	seed := func(name string) *rand.Rand {
+		h := int64(0)
+		for _, r := range name {
+			h = h*31 + int64(r)
+		}
+		return rand.New(rand.NewSource(h))
+	}
+	switch {
+	case strings.HasPrefix(path, "/lol-summoner/v1/alias/lookup?"):
+		q := path[strings.Index(path, "?")+1:]
+		vals, _ := url.ParseQuery(q)
+		name := vals.Get("gameName")
+		if name == "" {
+			return nil, false
+		}
+		b, _ := json.Marshal(map[string]any{"puuid": "demo-" + name, "gameName": name, "tagLine": vals.Get("tagLine")})
+		return b, true
+	case strings.HasPrefix(path, "/lol-ranked/v1/ranked-stats/demo-"):
+		name := strings.TrimPrefix(path, "/lol-ranked/v1/ranked-stats/demo-")
+		r := seed(name)
+		tiers := []string{"SILVER", "GOLD", "GOLD", "PLATINUM", "EMERALD"}
+		w, l := 20+r.Intn(60), 20+r.Intn(60)
+		b, _ := json.Marshal(map[string]any{"queues": []map[string]any{
+			{"queueType": "RANKED_SOLO_5x5", "tier": tiers[r.Intn(len(tiers))], "division": []string{"IV", "III", "II", "I"}[r.Intn(4)],
+				"leaguePoints": r.Intn(100), "wins": w, "losses": l},
+			{"queueType": "RANKED_FLEX_SR", "tier": "NONE", "division": "NA"}}})
+		return b, true
+	case strings.HasPrefix(path, "/lol-match-history/v1/products/lol/demo-"):
+		rest := strings.TrimPrefix(path, "/lol-match-history/v1/products/lol/demo-")
+		name := rest[:strings.Index(rest, "/")]
+		r := seed(name)
+		champ := 0
+		if s.game != nil {
+			for _, p := range s.game.players {
+				if p.name == name {
+					champ = champID(p.champ)
+				}
+			}
+		}
+		onChamp := []float64{0, 0.15, 0.5, 0.8}[r.Intn(4)] // 0: never plays it
+		wr := 0.35 + r.Float64()*0.3
+		var games []map[string]any
+		at := time.Now().Add(-time.Hour)
+		for i := 0; i < 20; i++ {
+			c := 100 + r.Intn(len(champions))
+			if r.Float64() < onChamp && champ != 0 {
+				c = champ
+			} else if c == champ {
+				c = 100 + (c-100+1)%len(champions)
+			}
+			games = append(games, map[string]any{"gameId": 9000 + i, "gameCreation": at.UnixMilli(), "gameDuration": 1500 + r.Intn(900), "queueId": 420,
+				"participants":          []map[string]any{{"participantId": 1, "championId": c, "stats": map[string]any{"win": r.Float64() < wr, "kills": r.Intn(12), "deaths": r.Intn(9), "assists": r.Intn(14)}}},
+				"participantIdentities": []map[string]any{{"participantId": 1, "player": map[string]any{"puuid": "demo-" + name}}}})
+			at = at.Add(-time.Duration(3+r.Intn(30)) * time.Hour)
+		}
+		b, _ := json.Marshal(map[string]any{"games": map[string]any{"games": games}})
+		return b, true
+	}
+	return nil, false
 }

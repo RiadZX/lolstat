@@ -9,6 +9,7 @@ import (
 	"github.com/RiadZX/lolstat/internal/analytics"
 	"github.com/RiadZX/lolstat/internal/bus"
 	"github.com/RiadZX/lolstat/internal/model"
+	"github.com/RiadZX/lolstat/internal/scout"
 	"github.com/RiadZX/lolstat/internal/store"
 	"github.com/RiadZX/lolstat/internal/ui/theme"
 )
@@ -38,11 +39,14 @@ type Context struct {
 
 	ChampNames map[int]string
 	ItemNames  map[int]string
+	ItemClass  map[int]string // lcu.Item* classes: final, boots, component...
 
 	Client      bus.Client
-	Live        *bus.Live          // nil when no game is running
-	Draft       *model.ChampSelect // champion select in progress, nil otherwise
-	Net         *bus.Net           // network samples of the game in progress
+	Live        *bus.Live               // nil when no game is running
+	Draft       *model.ChampSelect      // champion select in progress, nil otherwise
+	Scout       map[string]scout.Player // other players of the live game by Riot ID, for session ScoutFor
+	ScoutFor    int64
+	Net         *bus.Net // network samples of the game in progress
 	Benchmark   store.Benchmark
 	NetSessions []model.NetSession
 	RankHists   map[string][]model.RankEntry // by queue: RANKED_SOLO_5x5, RANKED_FLEX_SR
