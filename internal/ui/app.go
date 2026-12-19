@@ -25,6 +25,8 @@ type App struct {
 	width     int
 	height    int
 	showHelp  bool
+	helpTop   int // help overlay scroll
+	helpMax   int // furthest it can scroll, set when drawn
 	autoLive  bool
 	sync      func()
 	tabX      [][2]int
@@ -394,7 +396,21 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, a.openPalette()
 		}
 		if a.showHelp {
-			a.showHelp = false
+			switch m.String() {
+			case "down", "j", "pgdown", " ":
+				a.helpTop++
+				if m.String() == "pgdown" || m.String() == " " {
+					a.helpTop += 9
+				}
+				a.helpTop = min(a.helpTop, a.helpMax)
+			case "up", "k", "pgup":
+				a.helpTop = max(0, a.helpTop-1)
+				if m.String() == "pgup" {
+					a.helpTop = max(0, a.helpTop-9)
+				}
+			default:
+				a.showHelp = false
+			}
 			return a, nil
 		}
 		if a.capturing() {
@@ -426,7 +442,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.autoLive = !a.autoLive
 			return a, a.toast("Auto-switch to Live "+onOff(a.autoLive), false)
 		case "?":
-			a.showHelp = true
+			a.showHelp, a.helpTop = true, 0
 			return a, nil
 		}
 		if s := m.String(); len(s) == 1 && s[0] >= '1' && s[0] <= '9' {
@@ -444,65 +460,100 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (a *App) help(width, height int) string {
 	t := a.ctx.Theme
-	iw, _ := w.Inner(width, height)
-	colW := iw / 2
-	row := func(k, d string) string { return w.Fit(t.Key.Render(k), 17) + t.KeyDesc.Render(d) }
-	left := []string{
-		t.Big.Render("Navigate"), "",
-		row("ctrl+k  or  :", "command palette"),
-		row("tab / shift+tab", "next / previous page"),
-		row("1 … "+itoa(len(a.pages)), "jump to a page"),
-		row("enter", "open the selected row"),
-		row("esc / backspace", "back out of details"),
-		row("click a tab", "jump to it"),
-		row("mouse wheel", "scroll lists"),
-	}
-	right := []string{
-		t.Big.Render("Act"), "",
-		row("f", "queue filter: "+a.ctx.Filter.String()),
-		row("r", "sync match history now"),
-		row("a", "auto-switch to Live: "+onOff(a.autoLive)),
-		row("?", "toggle this help"),
-		row("q / ctrl+c", "quit"),
-	}
-	pal := []string{
-		t.Big.Render("In the palette"), "",
-		row("type", "fuzzy search everything"),
-		row("↑↓ / tab", "move the selection"),
-		row("enter", "open it"),
-		row("esc", "clear, then close"),
-	}
-	var here []string
-	for _, b := range a.top().Help() {
-		here = append(here, row(b.Key, b.Desc))
-	}
-	if len(here) > 0 {
-		here = append([]string{t.Big.Render("On this screen"), ""}, here...)
-	}
-	two := func(l, r []string) []string {
-		var out []string
-		for i := 0; i < max(len(l), len(r)); i++ {
-			var a, b string
-			if i < len(l) {
-				a = l[i]
+	iw, ih := w.Inner(width, height)
+	gap := 4
+	leftW := iw * 6 / 10
+	rightW := iw - leftW - gap
+	row := func(k, d string, kw int) string { return w.Fit(t.Key.Render(k), kw) + t.KeyDesc.Render(d) }
+
+	// left: this page, what it is and its keys
+	page := a.top()
+	left := []string{t.Big.Render(strings.ToUpper(page.Title())) + t.Faint.Render("  ·  how this page works"), ""}
+	if g, ok := page.(pages.Guider); ok {
+		for i, para := range g.Guide() {
+			if i > 0 {
+				left = append(left, "")
 			}
-			if i < len(r) {
-				b = r[i]
+			for _, l := range wrapWords(para, leftW-2) {
+				left = append(left, t.Value.Render(l))
 			}
-			out = append(out, w.Fit(a, colW)+w.Fit(b, iw-colW))
 		}
-		return out
 	}
-	lines := two(left, right)
-	lines = append(lines, "")
-	lines = append(lines, two(pal, here)...)
+	if keys := page.Help(); len(keys) > 0 {
+		left = append(left, "", t.Accent.Render("KEYS ON THIS PAGE"))
+		for _, b := range keys {
+			left = append(left, row(b.Key, b.Desc, 12))
+		}
+	}
+
+	// right: keys that work everywhere
+	right := []string{
+		t.Accent.Render("EVERYWHERE"),
+		row("ctrl+k  or  :", "command palette: search anything", 17),
+		row("tab / shift+tab", "next / previous page", 17),
+		row("1 … "+itoa(len(a.pages)), "jump to a page", 17),
+		row("⏎", "open the selected row", 17),
+		row("esc / backspace", "back out of details", 17),
+		row("mouse", "click tabs, wheel scrolls", 17),
+		row("f", "queue filter: "+a.ctx.Filter.String(), 17),
+		row("r", "sync match history now", 17),
+		row("a", "auto-switch to Live: "+onOff(a.autoLive), 17),
+		row("?", "this help", 17),
+		row("q / ctrl+c", "quit", 17),
+		"",
+		t.Accent.Render("PAGES"),
+	}
+	for i, pg := range a.pages {
+		right = append(right, row(itoa(i+1), pg.Title(), 4))
+	}
 	c := a.ctx.Counts
-	lines = append(lines, "", t.Big.Render("Your data"),
-		t.Label.Render("games ")+t.Value.Render(itoa(c.Games))+t.Label.Render(" · live games ")+t.Value.Render(itoa(c.Sessions))+
-			t.Label.Render(" · snapshots ")+t.Value.Render(itoa(c.Snapshots))+t.Label.Render(" · events ")+t.Value.Render(itoa(c.Events))+
-			t.Label.Render(" · network logs ")+t.Value.Render(itoa(c.NetGames))+t.Label.Render(" · rank changes ")+t.Value.Render(itoa(c.RankPoints)),
-		"", t.Faint.Render("press any key to close"))
+	right = append(right, "", t.Accent.Render("YOUR DATA"),
+		t.Label.Render("games ")+t.Value.Render(itoa(c.Games))+t.Label.Render(" · live games ")+t.Value.Render(itoa(c.Sessions)),
+		t.Label.Render("snapshots ")+t.Value.Render(itoa(c.Snapshots))+t.Label.Render(" · events ")+t.Value.Render(itoa(c.Events)),
+		t.Label.Render("network logs ")+t.Value.Render(itoa(c.NetGames))+t.Label.Render(" · rank changes ")+t.Value.Render(itoa(c.RankPoints)))
+
+	var lines []string
+	for i := 0; i < max(len(left), len(right)); i++ {
+		var l, r string
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		lines = append(lines, w.Fit(l, leftW)+strings.Repeat(" ", gap)+w.Fit(r, rightW))
+	}
+	foot := "press any key to close"
+	a.helpMax = 0
+	if room, total := ih-2, len(lines); total > room {
+		a.helpMax = total - room
+		top := min(a.helpTop, a.helpMax)
+		lines = lines[top : top+room]
+		foot = "↑↓ scroll · line " + itoa(top+room) + " of " + itoa(total) + " · any other key closes"
+	}
+	lines = append(lines, "", t.Faint.Render(foot))
 	return w.Panel(t, "Help", strings.Join(lines, "\n"), width, height, true)
+}
+
+// wrapWords breaks text into lines of at most width cells, at spaces.
+func wrapWords(s string, width int) []string {
+	var out []string
+	line := ""
+	for _, word := range strings.Fields(s) {
+		switch {
+		case line == "":
+			line = word
+		case w.Width(line)+1+w.Width(word) <= width:
+			line += " " + word
+		default:
+			out = append(out, line)
+			line = word
+		}
+	}
+	if line != "" {
+		out = append(out, line)
+	}
+	return out
 }
 
 func onOff(b bool) string {

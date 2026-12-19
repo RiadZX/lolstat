@@ -244,7 +244,7 @@ func (a *App) today() (wins, losses int) {
 
 func (a *App) footer() string {
 	t := a.ctx.Theme
-	keys := []pages.Binding{{Key: "ctrl+k", Desc: "command"}, {Key: "tab/1-" + itoa(len(a.pages)), Desc: "switch"}, {Key: "f", Desc: a.ctx.Filter.String()}, {Key: "r", Desc: "sync"}, {Key: "?", Desc: "help"}, {Key: "q", Desc: "quit"}}
+	keys := []pages.Binding{{Key: "ctrl+k", Desc: "command"}, {Key: "tab/1-" + itoa(len(a.pages)), Desc: "switch"}, {Key: "f", Desc: a.ctx.Filter.String()}, {Key: "r", Desc: "sync"}, {Key: "?", Desc: "help & page guide"}, {Key: "q", Desc: "quit"}}
 	if len(a.stack) > 0 {
 		keys = []pages.Binding{{Key: "esc", Desc: "back"}, {Key: "ctrl+k", Desc: "command"}, {Key: "?", Desc: "help"}}
 	}

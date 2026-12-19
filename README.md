@@ -357,6 +357,8 @@ Writing to the client (hover, lock in, ban, rune page, summoner spells) happens 
 
 ## Pages
 
+Press `?` on any page for a guide to it: what it shows, where the numbers come from, how to read them and every key it takes.
+
 1. **Overview**: profile, rank (Solo or Flex, whichever you play or filter), headline stats with last-10 deltas, form, rolling win rate, LP chart, top champions, recent games, insights
 2. **Live**: switches on automatically in game; scoreboard with item-gold bars, your record against each enemy champion and with each ally, players you've met before; `s` scouts the lobby through the League client (solo rank, season record, last 20 games, streak, how often they play their champion); your past builds on your champion and against your lane opponent; your champion's stats, CS against your own average at the same minute, kill feed and live ping
 3. **Champions**: sortable table and per-champion deep dive: lane matchups, build order, vision (wards placed/killed/control vs your lane opponent), recent games
