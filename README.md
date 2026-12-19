@@ -351,7 +351,7 @@ washed out (some terminals don't announce truecolor support), set
 
 ## OP.GG
 
-Champion stats (builds, runes, skill order, counters, win rates by rank) come from OP.GG's public MCP endpoint (`https://mcp-api.op.gg/mcp`), filtered to your own rank tier. lolstat sends only champion names, positions and a rank tier, never your name or anything else about you. Each champion page is fetched at most every 12 hours, cached in the database (raw, as `opgg.champion` documents) and still shown when offline. Start with `--offline` to never go online.
+Champion stats (builds, runes, skill order, counters, win rates by rank) come from OP.GG's public MCP endpoint (`https://mcp-api.op.gg/mcp`), filtered to your own rank tier. lolstat sends only champion names, positions and a rank tier, never your name or anything else about you. The tier list and each champion page are fetched at most once a day, cached in the database (raw, as `opgg.lanemeta` and `opgg.champion` documents) and still shown when offline. Start with `--offline` to never go online.
 
 Writing to the client (hover, lock in, ban, rune page, summoner spells) happens only on your key press. Lock in and ban need the key twice. Rune pages: lolstat only ever replaces a page it made itself (named `lolstat …`); with no free slot it says so instead of touching your pages.
 

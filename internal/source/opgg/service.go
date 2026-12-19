@@ -34,7 +34,7 @@ type call struct {
 
 // NewService returns a service on the public endpoint.
 func NewService(cache Cache) *Service {
-	return &Service{Client: New(), Cache: cache, TTL: 12 * time.Hour, inflight: map[string]*call{}}
+	return &Service{Client: New(), Cache: cache, TTL: 24 * time.Hour, inflight: map[string]*call{}}
 }
 
 // cached returns the answer stored under key when younger than the TTL,
