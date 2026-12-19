@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/RiadZX/lolstat/internal/bus"
 	"github.com/RiadZX/lolstat/internal/demo"
 	"github.com/RiadZX/lolstat/internal/model"
+	"github.com/RiadZX/lolstat/internal/scout"
 	"github.com/RiadZX/lolstat/internal/store"
 	"github.com/RiadZX/lolstat/internal/ui/pages"
 	"github.com/RiadZX/lolstat/internal/ui/theme"
@@ -54,6 +56,16 @@ func TestRenderDraft(t *testing.T) {
 			cs.Phase = "FINALIZATION"
 			cs.Actions = []model.ChampSelectAction{{Type: "ban", ChampionID: 107, Ally: true, Completed: true}, {Type: "ban", ChampionID: 108, Completed: true}}
 		},
+	}
+	// teammates come with a PUUID: they are scouted through the client
+	sim := demo.New()
+	for i, name := range []string{"Player2", "Player3"} {
+		cs.Members[2*i].PUUID = "demo-" + name
+		sp := scout.LookupPUUID(context.Background(), sim, "demo-"+name, 20, func(string, string, []byte) {})
+		if sp.RiotID != name+"#DEMO" || len(sp.Games) != 20 {
+			t.Fatalf("draft scout %s: %+v", name, sp)
+		}
+		feed(bus.DraftScout{Player: sp})
 	}
 	outDir := os.Getenv("LOLSTAT_RENDER_DIR")
 	for si, stage := range stages {

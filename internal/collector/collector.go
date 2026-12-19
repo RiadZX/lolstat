@@ -531,6 +531,7 @@ func (c *Collector) draftLoop(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	active := false
+	scouted := map[string]bool{} // teammates looked up in this champion select
 	for {
 		select {
 		case <-ctx.Done():
@@ -544,12 +545,33 @@ func (c *Collector) draftLoop(ctx context.Context) {
 					if cs, err := ingest.ParseChampSelect(raw); err == nil {
 						inDraft = true
 						c.sink(bus.ChampSelect{Active: true, State: cs})
+						c.mu.Lock()
+						mine := c.puuid
+						c.mu.Unlock()
+						var todo []string
+						for _, m := range cs.Members {
+							if m.Team == 1 && m.PUUID != "" && m.PUUID != mine && m.CellID != cs.MyCell && !scouted[m.PUUID] {
+								scouted[m.PUUID] = true
+								todo = append(todo, m.PUUID)
+							}
+						}
+						if len(todo) > 0 {
+							go func() {
+								for _, id := range todo {
+									p := scout.LookupPUUID(ctx, c.client, id, 20, func(kind, key string, raw []byte) {
+										_ = ingest.Raw(c.st, "lcu.scout."+kind, key, raw, time.Now())
+									})
+									c.sink(bus.DraftScout{Player: p})
+								}
+							}()
+						}
 					}
 				}
 			}
 		}
 		if active && !inDraft {
 			c.sink(bus.ChampSelect{Active: false})
+			scouted = map[string]bool{}
 		}
 		active = inDraft
 	}

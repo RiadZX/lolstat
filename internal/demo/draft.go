@@ -137,7 +137,11 @@ func (d *simDraft) session(p float64, gameAt time.Time) []byte {
 	pos := []string{"top", "jungle", "middle", "bottom", "utility"}
 	var mine, theirs []member
 	for i := 0; i < 5; i++ {
-		m := member{CellID: i, AssignedPosition: pos[i], Spell1ID: 4, Spell2ID: 7}
+		m := member{CellID: i, AssignedPosition: pos[i], Spell1ID: 4, Spell2ID: 7,
+			PUUID: "demo-" + [...]string{"Player2", "Player3", "Player4", "demo", "Player5"}[i]}
+		if i == 3 {
+			m.PUUID = "demo-puuid"
+		}
 		if p >= lockedAt[i] {
 			m.ChampionID = d.ally[i]
 		} else if p > 0.05 {

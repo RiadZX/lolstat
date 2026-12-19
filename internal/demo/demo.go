@@ -652,6 +652,10 @@ func (s *Sim) scoutRaw(path string) ([]byte, bool) {
 		}
 		b, _ := json.Marshal(map[string]any{"puuid": "demo-" + name, "gameName": name, "tagLine": vals.Get("tagLine")})
 		return b, true
+	case strings.HasPrefix(path, "/lol-summoner/v2/summoners/puuid/demo-"):
+		name := strings.TrimPrefix(path, "/lol-summoner/v2/summoners/puuid/demo-")
+		b, _ := json.Marshal(map[string]any{"puuid": "demo-" + name, "gameName": name, "tagLine": "DEMO"})
+		return b, true
 	case strings.HasPrefix(path, "/lol-ranked/v1/ranked-stats/demo-"):
 		name := strings.TrimPrefix(path, "/lol-ranked/v1/ranked-stats/demo-")
 		r := seed(name)
@@ -671,6 +675,12 @@ func (s *Sim) scoutRaw(path string) ([]byte, bool) {
 			for _, p := range s.game.players {
 				if p.name == name {
 					champ = champID(p.champ)
+				}
+			}
+		} else if s.draft != nil {
+			for i, c := range s.draft.liveOrder() {
+				if fmt.Sprintf("Player%d", i+1) == name {
+					champ = champID(c)
 				}
 			}
 		}

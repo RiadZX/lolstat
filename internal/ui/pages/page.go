@@ -46,7 +46,8 @@ type Context struct {
 	Draft       *model.ChampSelect      // champion select in progress, nil otherwise
 	Scout       map[string]scout.Player // other players of the live game by Riot ID, for session ScoutFor
 	ScoutFor    int64
-	Net         *bus.Net // network samples of the game in progress
+	DraftScout  map[string]scout.Player // teammates in champion select, by PUUID
+	Net         *bus.Net                // network samples of the game in progress
 	Benchmark   store.Benchmark
 	NetSessions []model.NetSession
 	RankHists   map[string][]model.RankEntry // by queue: RANKED_SOLO_5x5, RANKED_FLEX_SR

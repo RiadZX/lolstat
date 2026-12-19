@@ -44,6 +44,9 @@ type Scout struct {
 	Player    scout.Player
 }
 
+// DraftScout is a teammate in champion select, looked up by PUUID.
+type DraftScout struct{ Player scout.Player }
+
 // DataChanged means stored data changed and views should reload.
 type DataChanged struct{ Reason string }
 

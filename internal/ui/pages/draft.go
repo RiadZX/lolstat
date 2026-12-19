@@ -10,6 +10,7 @@ import (
 
 	"github.com/RiadZX/lolstat/internal/analytics"
 	"github.com/RiadZX/lolstat/internal/model"
+	"github.com/RiadZX/lolstat/internal/scout"
 	"github.com/RiadZX/lolstat/internal/store"
 	"github.com/RiadZX/lolstat/internal/ui/theme"
 	w "github.com/RiadZX/lolstat/internal/ui/widgets"
@@ -216,6 +217,9 @@ func (p *Draft) team(ctx *Context, cs *model.ChampSelect, team, width, height in
 		}
 		if team == 1 && m.CellID == cs.MyCell {
 			name = t.Me.Render("▸ ") + name
+		}
+		if sp, ok := ctx.DraftScout[m.PUUID]; ok && m.PUUID != "" && sp.Err == "" && iw >= 36 {
+			name += " " + scoutTag(ctx, sp, id)
 		}
 		rec := ""
 		if p.loaded && id != 0 {
@@ -484,4 +488,28 @@ func (p *Draft) recent(ctx *Context, cs *model.ChampSelect, width, height int) s
 	}
 	_ = iw
 	return box(t, "Recent games · "+name, "", strings.Join(lines, "\n"), width, height)
+}
+
+// scoutTag is a teammate's solo rank and their games on the champion, as
+// "G2 4/20" (tier letter and division; games on it of their last 20).
+func scoutTag(ctx *Context, sp scout.Player, champ int) string {
+	t := ctx.Theme
+	tag := t.Faint.Render("unr")
+	if r, ok := sp.Rank("RANKED_SOLO_5x5"); ok {
+		code := map[string]string{"IRON": "I", "BRONZE": "B", "SILVER": "S", "GOLD": "G", "PLATINUM": "P", "EMERALD": "E",
+			"DIAMOND": "D", "MASTER": "M", "GRANDMASTER": "GM", "CHALLENGER": "C"}[r.Tier]
+		code += map[string]string{"I": "1", "II": "2", "III": "3", "IV": "4"}[r.Division]
+		tag = lipgloss.NewStyle().Foreground(t.Tier(r.Tier)).Bold(true).Render(code)
+	}
+	if champ != 0 {
+		if _, n := sp.Record(0); n > 0 {
+			cw, cg := sp.Record(champ)
+			if cg == 0 {
+				tag += t.Warn.Render(" 0/" + itoa(n))
+			} else {
+				tag += t.Faint.Render(" "+itoa(cg)+"/"+itoa(n)) + lipgloss.NewStyle().Foreground(wrColor(t, float64(cw)/float64(cg), cg)).Render(" "+itoa(cw)+"-"+itoa(cg-cw))
+			}
+		}
+	}
+	return tag
 }

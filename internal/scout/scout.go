@@ -120,7 +120,25 @@ func Lookup(ctx context.Context, g Getter, riotID string, games int, sink Sink) 
 		p.Err = err.Error()
 		return p
 	}
-	p.PUUID = puuid
+	q := LookupPUUID(ctx, g, puuid, games, sink)
+	q.RiotID = riotID
+	return q
+}
+
+// LookupPUUID fetches a player the client already identified, as in
+// champion select where teammates come with a PUUID but no name.
+func LookupPUUID(ctx context.Context, g Getter, puuid string, games int, sink Sink) Player {
+	p := Player{PUUID: puuid}
+	if raw, err := g.GetRaw(ctx, "/lol-summoner/v2/summoners/puuid/"+url.PathEscape(puuid)); err == nil {
+		var s struct {
+			GameName string `json:"gameName"`
+			TagLine  string `json:"tagLine"`
+		}
+		if json.Unmarshal(raw, &s) == nil && s.GameName != "" {
+			sink("summoner", puuid, raw)
+			p.RiotID = s.GameName + "#" + s.TagLine
+		}
+	}
 	if raw, err := g.GetRaw(ctx, "/lol-ranked/v1/ranked-stats/"+url.PathEscape(puuid)); err == nil {
 		sink("ranked", puuid, raw)
 		p.Ranks = ParseRanks(raw)

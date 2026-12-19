@@ -289,7 +289,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case bus.ChampSelect:
 		was := a.ctx.Draft
 		if !m.Active {
-			a.ctx.Draft = nil
+			a.ctx.Draft, a.ctx.DraftScout = nil, nil
 			return a, nil
 		}
 		cs := m.State
@@ -302,6 +302,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return a, a.broadcast(msg)
+
+	case bus.DraftScout:
+		if a.ctx.DraftScout == nil {
+			a.ctx.DraftScout = map[string]scout.Player{}
+		}
+		a.ctx.DraftScout[m.Player.PUUID] = m.Player
+		return a, nil
 
 	case bus.Scout:
 		if a.ctx.ScoutFor != m.SessionID || a.ctx.Scout == nil {
