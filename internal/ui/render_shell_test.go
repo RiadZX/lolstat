@@ -36,7 +36,9 @@ func shellApp(t *testing.T, opts ...Option) (*App, *time.Time, *store.Store) {
 	app := New(ctx, ps, nil, append([]Option{withClock(func() time.Time { return clock })}, opts...)...)
 	app.Update(load(st)())
 	app.Update(bus.Client{Connected: true, Summoner: model.Summoner{GameName: "You", TagLine: "DEMO"},
-		Ranks: []model.RankEntry{{Queue: "RANKED_SOLO_5x5", Tier: "GOLD", Division: "II", LP: 42}}})
+		// both queues: which one shows follows the latest ranked game, and the
+		// demo games fall differently by the hour of day
+		Ranks: []model.RankEntry{{Queue: "RANKED_SOLO_5x5", Tier: "GOLD", Division: "II", LP: 42}, {Queue: "RANKED_FLEX_SR", Tier: "GOLD", Division: "II", LP: 42}}})
 	return app, &clock, st
 }
 

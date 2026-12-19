@@ -13,6 +13,19 @@ import (
 // Helpers shared by the History, Champions, Overview, Live and Network pages.
 
 // champName resolves a champion id, falling back to "#id".
+// champIDs maps champion names to ids. The client also names mode-only
+// copies of many champions (60017 Teemo for Swarm and the like); the
+// lowest id is the real champion.
+func champIDs(ctx *Context) map[string]int {
+	out := make(map[string]int, len(ctx.ChampNames))
+	for id, n := range ctx.ChampNames {
+		if cur, ok := out[n]; !ok || id < cur {
+			out[n] = id
+		}
+	}
+	return out
+}
+
 func champName(ctx *Context, id int) string {
 	if n := ctx.ChampNames[id]; n != "" {
 		return n

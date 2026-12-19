@@ -29,11 +29,18 @@ func fakeOPGG(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lanes, err := os.ReadFile("../source/opgg/testdata/lane_meta.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		var req struct {
 			ID     int    `json:"id"`
 			Method string `json:"method"`
+			Params struct {
+				Name string `json:"name"`
+			} `json:"params"`
 		}
 		_ = json.Unmarshal(b, &req)
 		w.Header().Set("Mcp-Session-Id", "s1")
@@ -41,7 +48,11 @@ func fakeOPGG(t *testing.T) *httptest.Server {
 		case "initialize":
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
 		case "tools/call":
-			out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"content": []map[string]any{{"type": "text", "text": string(page)}}}})
+			text := page
+			if req.Params.Name == "lol_list_lane_meta_champions" {
+				text = lanes
+			}
+			out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"content": []map[string]any{{"type": "text", "text": string(text)}}}})
 			_, _ = w.Write(out)
 		default:
 			w.WriteHeader(http.StatusAccepted)
@@ -304,5 +315,58 @@ func TestDraftBan(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("not banned: bans %v\n%s", b1, ansi.Strip(app.View()))
+	}
+}
+
+// TestMetaOPGG shows OP.GG's tier list on the Meta page, switches lanes and
+// back to the lobby meta.
+func TestMetaOPGG(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := demo.Seed(st); err != nil {
+		t.Fatal(err)
+	}
+	srv := fakeOPGG(t)
+	defer srv.Close()
+	svc := opgg.NewService(st)
+	svc.Client.URL = srv.URL
+	ctx := &pages.Context{Store: st, Theme: theme.Default(), Demo: true, OPGG: svc}
+	app := New(ctx, []pages.Page{pages.NewMeta()}, nil)
+	feed := func(msg tea.Msg) {
+		_, cmd := app.Update(msg)
+		drain(app, cmd, 0)
+	}
+	key := func(k string) { feed(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}) }
+	feed(load(st)())
+	out := os.Getenv("LOLSTAT_RENDER_DIR")
+	for _, size := range [][2]int{{160, 45}, {100, 30}} {
+		feed(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		key("1")
+		f := ansi.Strip(app.View())
+		if !strings.Contains(strings.ToUpper(f), "OP.GG TIER LIST") {
+			t.Fatalf("no tier list:\n%s", f)
+		}
+		for _, l := range strings.Split(f, "\n") {
+			if ansi.StringWidth(l) > size[0] {
+				t.Fatalf("too wide at %v: %q", size, l)
+			}
+		}
+		if out != "" {
+			_ = os.WriteFile(filepath.Join(out, "meta_opgg_"+itoa(size[0])+".txt"), []byte(f), 0o644)
+		}
+	}
+	feed(tea.WindowSizeMsg{Width: 160, Height: 45})
+	for i := 0; i < 5; i++ { // every lane renders
+		key("p")
+		if f := ansi.Strip(app.View()); !strings.Contains(strings.ToUpper(f), "OP.GG TIER LIST") {
+			t.Fatalf("lane %d:\n%s", i, f)
+		}
+	}
+	key("s")
+	if f := ansi.Strip(app.View()); !strings.Contains(strings.ToUpper(f), "LOBBY META") {
+		t.Fatalf("s did not switch to the lobby meta:\n%s", f)
 	}
 }

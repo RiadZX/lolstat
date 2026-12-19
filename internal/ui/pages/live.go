@@ -84,10 +84,7 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 		return ogCmd
 	}
 	// champion ids for the record against each enemy champion
-	byName := map[string]int{}
-	for id, n := range ctx.ChampNames {
-		byName[n] = id
-	}
+	byName := champIDs(ctx)
 	var allies, enemies []int
 	pos, mine := "", 0
 	if me := ctx.Live.Data.Me(); me != nil {
@@ -184,10 +181,7 @@ func (p *Live) View(ctx *Context, width, height int) string {
 		if sw >= 100 {
 			recW = 12
 		}
-		byName := map[string]int{}
-		for id, n := range ctx.ChampNames {
-			byName[n] = id
-		}
+		byName := champIDs(ctx)
 		for _, pl := range players {
 			isMe := me != nil && pl.RiotID == me.RiotID && pl.SummonerName == me.SummonerName
 			badge := ""
@@ -658,10 +652,7 @@ func (p *Live) pastBuilds(ctx *Context, me *liveclient.Player, width, height int
 	lines := top
 
 	// against the current lane opponent
-	byName := map[string]int{}
-	for id, n := range ctx.ChampNames {
-		byName[n] = id
-	}
+	byName := champIDs(ctx)
 	opp := ""
 	if me.Position != "" {
 		for _, pl := range ctx.Live.Data.AllPlayers {
@@ -778,7 +769,7 @@ func scoutLine(ctx *Context, pl liveclient.Player, isMe bool, width int) string 
 	// the champion they are on, in their recent games
 	champ := ""
 	for id, n := range ctx.ChampNames {
-		if n == pl.ChampionName {
+		if n == pl.ChampionName && id == champIDs(ctx)[n] {
 			cw, cg := sp.Record(id)
 			switch {
 			case games == 0:

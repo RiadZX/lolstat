@@ -101,8 +101,9 @@ func (p *Draft) choices(ctx *Context, cs *model.ChampSelect) []choice {
 	}
 	var out []choice
 	if q := strings.ToLower(strings.TrimSpace(string(p.search))); q != "" {
+		real := champIDs(ctx)
 		for id, name := range ctx.ChampNames {
-			if p.pickable != nil && !p.pickable[id] {
+			if real[name] != id || (p.pickable != nil && !p.pickable[id]) {
 				continue
 			}
 			n := strings.ToLower(name)
@@ -161,14 +162,7 @@ func (p *Draft) myChamp(cs *model.ChampSelect) int {
 	return 0
 }
 
-func champID(ctx *Context, name string) int {
-	for id, n := range ctx.ChampNames {
-		if n == name {
-			return id
-		}
-	}
-	return 0
-}
+func champID(ctx *Context, name string) int { return champIDs(ctx)[name] }
 
 func (p *Draft) setStatus(msg string, bad bool) {
 	p.status, p.statusBad, p.statusAt = msg, bad, time.Now()
@@ -444,8 +438,12 @@ func (p *Draft) summoners(ctx *Context) tea.Cmd {
 	})
 }
 
-func (p *Draft) spellName(id int) string {
-	if n := p.spells[id]; n != "" {
+func (p *Draft) spellName(id int) string { return spellName(p.spells, id) }
+
+// spellName names a summoner spell from the client's names, else from the
+// common ones.
+func spellName(names map[int]string, id int) string {
+	if n := names[id]; n != "" {
 		return n
 	}
 	return map[int]string{4: "Flash", 14: "Ignite", 12: "Teleport", 11: "Smite", 7: "Heal", 3: "Exhaust", 21: "Barrier", 6: "Ghost", 1: "Cleanse"}[id]
@@ -656,76 +654,6 @@ func (p *Draft) opggPanel(ctx *Context, cs *model.ChampSelect, width, height int
 		return box(t, title, note, t.Faint.Render(msg), width, height)
 	}
 	a := p.og.a
-	gold := lipgloss.NewStyle().Foreground(t.Gold)
-	lbl := func(s string) string { return t.Faint.Render(w.Fit(s, 8)) }
-	wrS := func(wr float64, n int) string {
-		return lipgloss.NewStyle().Foreground(wrColor(t, wr, n)).Bold(true).Render(pct(wr))
-	}
-	tierName := map[int]string{1: "OP", 2: "strong", 3: "good", 4: "average", 5: "weak"}[a.OPTier]
-	var lines []string
-	lines = append(lines, t.Label.Render("win ")+wrS(a.WinRate, 1000)+t.Label.Render("   pick ")+t.Value.Render(pct(a.PickRate))+
-		t.Label.Render("   ban ")+t.Value.Render(pct(a.BanRate))+t.Label.Render("   ")+t.Value.Render(kNum(a.Games))+t.Label.Render(" games")+
-		t.Faint.Render("   tier "+itoa(a.OPTier)+" "+tierName))
-	lines = append(lines, "")
-	items := func(b opgg.Build, sep string) string { return strings.Join(b.Names, sep) }
-	stat := func(b opgg.Build) string {
-		return t.Faint.Render("  "+pct(b.PickRate)+" · ") + wrS(b.WinRate(), b.Games)
-	}
-	if len(a.Core.Names) > 0 {
-		for i, l := range wrapPlain(items(a.Core, " › "), iw-8-12) {
-			pre := lbl("CORE")
-			if i > 0 {
-				pre = lbl("")
-			}
-			if i == 0 {
-				l = gold.Bold(true).Render(l) + stat(a.Core)
-			} else {
-				l = gold.Bold(true).Render(l)
-			}
-			lines = append(lines, pre+l)
-		}
-	}
-	if len(a.Boots.Names) > 0 {
-		lines = append(lines, lbl("BOOTS")+gold.Render(items(a.Boots, ", "))+stat(a.Boots))
-	}
-	if len(a.Starter.Names) > 0 {
-		lines = append(lines, lbl("START")+gold.Render(w.Fit(items(a.Starter, " + "), iw-8)))
-	}
-	// later items: each slot's options with their win rates, core items left out
-	inCore := map[string]bool{}
-	for _, n := range a.Core.Names {
-		inCore[n] = true
-	}
-	for i, opts := range [][]opgg.Build{a.Fourth, a.Fifth, a.Sixth} {
-		var cells []string
-		for _, o := range opts {
-			if len(o.Names) == 0 || inCore[o.Names[0]] {
-				continue
-			}
-			cells = append(cells, gold.Render(o.Names[0])+" "+lipgloss.NewStyle().Foreground(wrColor(t, o.WinRate(), o.Games)).Render(pct(o.WinRate())))
-		}
-		if len(cells) > 0 {
-			lines = append(lines, lbl([]string{"4TH", "5TH", "6TH"}[i])+w.Fit(strings.Join(cells, t.Faint.Render(" · ")), iw-8))
-		}
-	}
-	r := a.Runes
-	if len(r.PrimaryRunes) > 0 {
-		lines = append(lines, "", lbl("RUNES")+t.Value.Bold(true).Render(r.PrimaryRunes[0])+t.Faint.Render("  "+r.Primary+" / "+r.Secondary)+
-			stat(opgg.Build{Games: r.Games, Wins: r.Wins, PickRate: r.PickRate})+t.Accent.Render("   R import"))
-		rest := append(append([]string{}, r.PrimaryRunes[1:]...), r.SecondaryRunes...)
-		for _, l := range wrapPlain(strings.Join(rest, " · "), iw-8) {
-			lines = append(lines, lbl("")+t.Label.Render(l))
-		}
-	}
-	if len(a.Spells.IDs) == 2 {
-		lines = append(lines, lbl("SPELLS")+t.Value.Render(p.spellName(a.Spells.IDs[0])+" + "+p.spellName(a.Spells.IDs[1]))+t.Accent.Render("   F set"))
-	}
-	if len(a.Skills.Order) > 0 {
-		lines = append(lines, "", lbl("SKILLS")+t.Accent.Bold(true).Render(opgg.SkillMaxOrder(a.Skills.Order))+stat(opgg.Build{Games: a.Skills.Games, Wins: a.Skills.Wins, PickRate: a.Skills.PickRate}))
-		if ih-len(lines) >= 9 {
-			lines = append(lines, skillGrid(ctx, a.Skills.Order, iw)...)
-		}
-	}
 	// matchups, with the enemy's picks first
 	enemy := map[string]bool{}
 	for _, m := range cs.Members {
@@ -733,26 +661,7 @@ func (p *Draft) opggPanel(ctx *Context, cs *model.ChampSelect, width, height int
 			enemy[champName(ctx, m.ChampionID)] = true
 		}
 	}
-	mu := func(cs []opgg.Counter) string {
-		var out []string
-		for _, c := range cs {
-			s := c.Name + " " + pct(c.MyWinRate)
-			if enemy[c.Name] {
-				s = "▸" + s
-			}
-			out = append(out, s)
-		}
-		return strings.Join(out, " · ")
-	}
-	if len(a.Beats) > 0 || len(a.BeatenBy) > 0 {
-		lines = append(lines, "")
-		if len(a.Beats) > 0 {
-			lines = append(lines, lbl("GOOD VS")+t.Win.Render(w.Fit(mu(a.Beats), iw-8)))
-		}
-		if len(a.BeatenBy) > 0 {
-			lines = append(lines, lbl("BAD VS")+t.LossS.Render(w.Fit(mu(a.BeatenBy), iw-8)))
-		}
-	}
+	lines := opggLines(ctx, a, iw, ih, p.spells, enemy, true)
 	if !p.og.at.IsZero() && time.Since(p.og.at) > time.Hour {
 		lines = append(lines, "", t.Faint.Render("fetched "+analytics_ago(p.og.at)))
 	}
@@ -838,4 +747,108 @@ func recentOn(ctx *Context, id, width, limit int) []string {
 			t.Faint.Render(w.Fit(analytics.QueueName(g.QueueID, g.Mode), max(0, width-27))))
 	}
 	return out
+}
+
+// opggLines draws an OP.GG champion page: rates, items, runes, spells,
+// skills and matchups. enemy marks champions to point out in the matchups;
+// actions shows the R and F hints of the Draft page.
+func opggLines(ctx *Context, a opgg.Analysis, iw, ih int, spells map[int]string, enemy map[string]bool, actions bool) []string {
+	t := ctx.Theme
+	hint := func(s string) string {
+		if !actions {
+			return ""
+		}
+		return t.Accent.Render(s)
+	}
+	gold := lipgloss.NewStyle().Foreground(t.Gold)
+	lbl := func(s string) string { return t.Faint.Render(w.Fit(s, 8)) }
+	wrS := func(wr float64, n int) string {
+		return lipgloss.NewStyle().Foreground(wrColor(t, wr, n)).Bold(true).Render(pct(wr))
+	}
+	tierName := map[int]string{1: "OP", 2: "strong", 3: "good", 4: "average", 5: "weak"}[a.OPTier]
+	var lines []string
+	lines = append(lines, t.Label.Render("win ")+wrS(a.WinRate, 1000)+t.Label.Render("   pick ")+t.Value.Render(pct(a.PickRate))+
+		t.Label.Render("   ban ")+t.Value.Render(pct(a.BanRate))+t.Label.Render("   ")+t.Value.Render(kNum(a.Games))+t.Label.Render(" games")+
+		t.Faint.Render("   tier "+itoa(a.OPTier)+" "+tierName))
+	lines = append(lines, "")
+	items := func(b opgg.Build, sep string) string { return strings.Join(b.Names, sep) }
+	stat := func(b opgg.Build) string {
+		return t.Faint.Render("  "+pct(b.PickRate)+" · ") + wrS(b.WinRate(), b.Games)
+	}
+	if len(a.Core.Names) > 0 {
+		for i, l := range wrapPlain(items(a.Core, " › "), iw-8-12) {
+			pre := lbl("CORE")
+			if i > 0 {
+				pre = lbl("")
+			}
+			if i == 0 {
+				l = gold.Bold(true).Render(l) + stat(a.Core)
+			} else {
+				l = gold.Bold(true).Render(l)
+			}
+			lines = append(lines, pre+l)
+		}
+	}
+	if len(a.Boots.Names) > 0 {
+		lines = append(lines, lbl("BOOTS")+gold.Render(items(a.Boots, ", "))+stat(a.Boots))
+	}
+	if len(a.Starter.Names) > 0 {
+		lines = append(lines, lbl("START")+gold.Render(w.Fit(items(a.Starter, " + "), iw-8)))
+	}
+	// later items: each slot's options with their win rates, core items left out
+	inCore := map[string]bool{}
+	for _, n := range a.Core.Names {
+		inCore[n] = true
+	}
+	for i, opts := range [][]opgg.Build{a.Fourth, a.Fifth, a.Sixth} {
+		var cells []string
+		for _, o := range opts {
+			if len(o.Names) == 0 || inCore[o.Names[0]] {
+				continue
+			}
+			cells = append(cells, gold.Render(o.Names[0])+" "+lipgloss.NewStyle().Foreground(wrColor(t, o.WinRate(), o.Games)).Render(pct(o.WinRate())))
+		}
+		if len(cells) > 0 {
+			lines = append(lines, lbl([]string{"4TH", "5TH", "6TH"}[i])+w.Fit(strings.Join(cells, t.Faint.Render(" · ")), iw-8))
+		}
+	}
+	r := a.Runes
+	if len(r.PrimaryRunes) > 0 {
+		lines = append(lines, "", lbl("RUNES")+t.Value.Bold(true).Render(r.PrimaryRunes[0])+t.Faint.Render("  "+r.Primary+" / "+r.Secondary)+
+			stat(opgg.Build{Games: r.Games, Wins: r.Wins, PickRate: r.PickRate})+hint("   R import"))
+		rest := append(append([]string{}, r.PrimaryRunes[1:]...), r.SecondaryRunes...)
+		for _, l := range wrapPlain(strings.Join(rest, " · "), iw-8) {
+			lines = append(lines, lbl("")+t.Label.Render(l))
+		}
+	}
+	if len(a.Spells.IDs) == 2 {
+		lines = append(lines, lbl("SPELLS")+t.Value.Render(spellName(spells, a.Spells.IDs[0])+" + "+spellName(spells, a.Spells.IDs[1]))+hint("   F set"))
+	}
+	if len(a.Skills.Order) > 0 {
+		lines = append(lines, "", lbl("SKILLS")+t.Accent.Bold(true).Render(opgg.SkillMaxOrder(a.Skills.Order))+stat(opgg.Build{Games: a.Skills.Games, Wins: a.Skills.Wins, PickRate: a.Skills.PickRate}))
+		if ih-len(lines) >= 9 {
+			lines = append(lines, skillGrid(ctx, a.Skills.Order, iw)...)
+		}
+	}
+	mu := func(cs []opgg.Counter) string {
+		var out []string
+		for _, c := range cs {
+			s := c.Name + " " + pct(c.MyWinRate)
+			if enemy[c.Name] {
+				s = "▸" + s
+			}
+			out = append(out, s)
+		}
+		return strings.Join(out, " · ")
+	}
+	if len(a.Beats) > 0 || len(a.BeatenBy) > 0 {
+		lines = append(lines, "")
+		if len(a.Beats) > 0 {
+			lines = append(lines, lbl("GOOD VS")+t.Win.Render(w.Fit(mu(a.Beats), iw-8)))
+		}
+		if len(a.BeatenBy) > 0 {
+			lines = append(lines, lbl("BAD VS")+t.LossS.Render(w.Fit(mu(a.BeatenBy), iw-8)))
+		}
+	}
+	return lines
 }

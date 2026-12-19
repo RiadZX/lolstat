@@ -27,7 +27,7 @@ type Service struct {
 
 type call struct {
 	done chan struct{}
-	a    Analysis
+	text string
 	at   time.Time
 	err  error
 }
@@ -37,30 +37,22 @@ func NewService(cache Cache) *Service {
 	return &Service{Client: New(), Cache: cache, TTL: 12 * time.Hour, inflight: map[string]*call{}}
 }
 
-// Champion returns OP.GG's page for a champion in a position (lolstat form:
-// TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY) at a rank tier, and when it was
-// fetched.
-func (s *Service) Champion(ctx context.Context, champion, position, tier string) (Analysis, time.Time, error) {
-	pos := Positions[position]
-	if pos == "" {
-		return Analysis{}, time.Time{}, errors.New("opgg: no position")
+// cached returns the answer stored under key when younger than the TTL,
+// else fetches it (once, however many callers ask at the same time), keeps
+// it, and falls back to an older answer when OP.GG can't be reached. ok
+// tells whether a text parses; a text that doesn't is never kept.
+func (s *Service) cached(ctx context.Context, key, source string, fetch func(context.Context) (string, error), ok func(string) bool) (string, time.Time, error) {
+	if text, at, hit := s.Cache.CacheGet(key); hit && time.Since(at) < s.TTL && ok(text) {
+		return text, at, nil
 	}
-	key := "opgg:champ:" + ChampionKey(champion) + ":" + pos + ":" + tier
-	if text, at, ok := s.Cache.CacheGet(key); ok && time.Since(at) < s.TTL {
-		if a, err := ParseAnalysis(text); err == nil {
-			a.Champion, a.Position, a.Tier = champion, pos, tier
-			return a, at, nil
-		}
-	}
-	// one fetch per key at a time, however many pages ask
 	s.mu.Lock()
-	if c, ok := s.inflight[key]; ok {
+	if c, busy := s.inflight[key]; busy {
 		s.mu.Unlock()
 		select {
 		case <-c.done:
-			return c.a, c.at, c.err
+			return c.text, c.at, c.err
 		case <-ctx.Done():
-			return Analysis{}, time.Time{}, ctx.Err()
+			return "", time.Time{}, ctx.Err()
 		}
 	}
 	c := &call{done: make(chan struct{})}
@@ -73,28 +65,65 @@ func (s *Service) Champion(ctx context.Context, champion, position, tier string)
 		s.mu.Unlock()
 	}()
 
-	text, err := s.Client.ChampionAnalysis(ctx, champion, pos, tier)
+	text, err := fetch(ctx)
+	if err == nil && ok(text) {
+		now := time.Now()
+		_ = s.Cache.CachePut(key, text)
+		_, _, _ = s.Cache.SaveRaw(source, key, []byte(text), now)
+		c.text, c.at = text, now
+		return text, now, nil
+	}
 	if err == nil {
-		var a Analysis
-		if a, err = ParseAnalysis(text); err == nil {
-			now := time.Now()
-			_ = s.Cache.CachePut(key, text)
-			_, _, _ = s.Cache.SaveRaw("opgg.champion", key, []byte(text), now)
-			a.Champion, a.Position, a.Tier = champion, pos, tier
-			c.a, c.at = a, now
-			return a, now, nil
-		}
+		err = ErrNotFound
+	}
+	// offline or failing: an old answer beats none
+	if old, at, hit := s.Cache.CacheGet(key); hit && ok(old) {
+		c.text, c.at = old, at
+		return old, at, nil
 	}
 	c.err = err
-	// offline or failing: an old page beats none
-	if text, at, ok := s.Cache.CacheGet(key); ok {
-		if a, perr := ParseAnalysis(text); perr == nil {
-			a.Champion, a.Position, a.Tier = champion, pos, tier
-			c.a, c.at, c.err = a, at, nil
-			return a, at, nil
-		}
+	return "", time.Time{}, err
+}
+
+// Champion returns OP.GG's page for a champion in a position (lolstat form:
+// TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY) at a rank tier, and when it was
+// fetched.
+func (s *Service) Champion(ctx context.Context, champion, position, tier string) (Analysis, time.Time, error) {
+	pos := Positions[position]
+	if pos == "" {
+		return Analysis{}, time.Time{}, errors.New("opgg: no position")
 	}
-	return Analysis{}, time.Time{}, err
+	key := "opgg:champ:" + ChampionKey(champion) + ":" + pos + ":" + tier
+	var a Analysis
+	parse := func(text string) bool {
+		var err error
+		a, err = ParseAnalysis(text)
+		return err == nil
+	}
+	fetch := func(ctx context.Context) (string, error) { return s.Client.ChampionAnalysis(ctx, champion, pos, tier) }
+	text, at, err := s.cached(ctx, key, "opgg.champion", fetch, parse)
+	if err != nil {
+		return Analysis{}, time.Time{}, err
+	}
+	if !parse(text) {
+		return Analysis{}, time.Time{}, ErrNotFound
+	}
+	a.Champion, a.Position, a.Tier = champion, pos, tier
+	return a, at, nil
+}
+
+// LaneMeta returns OP.GG's tier list for every lane and when it was fetched.
+func (s *Service) LaneMeta(ctx context.Context) (LaneMeta, time.Time, error) {
+	parse := func(text string) bool {
+		m, err := ParseLaneMeta(text)
+		return err == nil && len(m) > 0
+	}
+	text, at, err := s.cached(ctx, "opgg:lanemeta", "opgg.lanemeta", s.Client.LaneMetaText, parse)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	m, err := ParseLaneMeta(text)
+	return m, at, err
 }
 
 // TierFor turns the user's rank tier into OP.GG's rank filter: their own

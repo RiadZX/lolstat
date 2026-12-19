@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/RiadZX/lolstat/internal/analytics"
+	"github.com/RiadZX/lolstat/internal/source/opgg"
 	"github.com/RiadZX/lolstat/internal/store"
 	w "github.com/RiadZX/lolstat/internal/ui/widgets"
 )
@@ -31,6 +33,19 @@ type Meta struct {
 	sortBy         int // 0 picks, 1 win rate, 2 bans
 	pos            int // 0 all, then metaPositions
 	excludeMe      bool
+
+	// the OP.GG view (the default when OP.GG is on)
+	lobbies  bool // showing the meta of your own lobbies instead
+	srcSet   bool
+	laneSet  bool
+	lane     int // index into opgg.LaneNames
+	ogSort   int
+	lm       opgg.LaneMeta
+	lmAt     time.Time
+	lmErr    error
+	lmAsked  bool
+	lmLoaded bool
+	og       opggSlot
 }
 
 var metaPositions = []string{"", "TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"}
@@ -52,7 +67,10 @@ func NewMeta() Page { return &Meta{} }
 
 func (p *Meta) Title() string { return "Meta" }
 func (p *Meta) Help() []Binding {
-	return []Binding{{"↑↓", "champion"}, {"o", "sort"}, {"p", "position"}, {"m", "include / leave out your games"}, {"⏎", "your deep dive"}}
+	if !p.lobbies {
+		return []Binding{{"↑↓", "champion"}, {"p", "lane"}, {"o", "sort: tier, win, pick, ban rate"}, {"⏎", "your deep dive"}, {"s", "switch to your lobbies' meta"}}
+	}
+	return []Binding{{"↑↓", "champion"}, {"o", "sort"}, {"p", "position"}, {"m", "include / leave out your games"}, {"⏎", "your deep dive"}, {"s", "switch to OP.GG"}}
 }
 
 func (p *Meta) filter(ctx *Context) store.MetaFilter {
@@ -114,7 +132,45 @@ func (p *Meta) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 		if m.key == p.detailKey {
 			p.detail = m.detail
 		}
+	case metaOPGGLoaded:
+		p.lm, p.lmAt, p.lmErr, p.lmLoaded = m.m, m.at, m.err, true
+	case opggLoaded:
+		p.og.take(m)
 	case tea.KeyMsg:
+		if m.String() == "s" {
+			p.lobbies = !p.lobbies
+			p.cursor, p.offset = 0, 0
+			break
+		}
+		if !p.lobbies {
+			n := len(p.ogRows())
+			switch m.String() {
+			case "up", "k":
+				p.cursor = max(0, p.cursor-1)
+			case "down", "j":
+				p.cursor = min(max(0, n-1), p.cursor+1)
+			case "pgdown":
+				p.cursor = min(max(0, n-1), p.cursor+10)
+			case "pgup":
+				p.cursor = max(0, p.cursor-10)
+			case "o":
+				p.ogSort = (p.ogSort + 1) % len(opggSorts)
+				p.cursor = 0
+			case "p", "right", "l":
+				p.lane = (p.lane + 1) % len(opgg.LaneNames)
+				p.cursor, p.offset = 0, 0
+			case "left", "h":
+				p.lane = (p.lane - 1 + len(opgg.LaneNames)) % len(opgg.LaneNames)
+				p.cursor, p.offset = 0, 0
+			case "enter":
+				if rows := p.ogRows(); p.cursor < len(rows) {
+					if id := champIDByName(ctx, rows[p.cursor].Name); id != 0 {
+						return Send(Push{Page: NewChampionDetail(champName(ctx, id), id)})
+					}
+				}
+			}
+			return p.ogUpdate(ctx)
+		}
 		n := len(p.rows())
 		switch m.String() {
 		case "up", "k":
@@ -140,13 +196,23 @@ func (p *Meta) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 			}
 		}
 	}
+	if !p.srcSet {
+		p.srcSet, p.lobbies = true, ctx.OPGG == nil
+	}
+	if !p.laneSet && len(ctx.Games) > 0 {
+		p.laneSet, p.lane = true, mainLane(ctx)
+	}
+	var ogCmd tea.Cmd
+	if !p.lobbies {
+		ogCmd = p.ogUpdate(ctx)
+	}
 	if ctx.Store == nil {
-		return nil
+		return ogCmd
 	}
 	st := ctx.Store
 	f := p.filter(ctx)
 	key := fmt.Sprintf("%v|%d", f, ctx.Counts.Games)
-	var cmds []tea.Cmd
+	cmds := []tea.Cmd{ogCmd}
 	if key != p.key && key != p.pending {
 		p.pending = key
 		cmds = append(cmds, func() tea.Msg {
@@ -158,7 +224,7 @@ func (p *Meta) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 			return metaLoaded{key: key, champs: cs, matches: n, names: names}
 		})
 	}
-	if rows := p.rows(); p.cursor < len(rows) && p.pending == "" {
+	if rows := p.rows(); p.lobbies && p.cursor < len(rows) && p.pending == "" {
 		id := rows[p.cursor].ChampionID
 		dk := fmt.Sprintf("%s|%d", key, id)
 		if dk != p.detailKey {
@@ -175,6 +241,9 @@ func (p *Meta) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 
 func (p *Meta) View(ctx *Context, width, height int) string {
 	t := ctx.Theme
+	if !p.lobbies {
+		return p.ogView(ctx, width, height)
+	}
 	if p.key == "" {
 		return w.Panel(t, "Lobby meta", t.Faint.Render("loading…"), width, height, true)
 	}
@@ -203,7 +272,7 @@ func (p *Meta) table(ctx *Context, width, height int) string {
 	}
 	head := []string{
 		t.Label.Render(itoa(p.matches)+" matches · "+itoa(len(rows))+" champions · "+scope+" · "+pos) + t.Faint.Render(" · sort: "+metaSorts[p.sortBy]),
-		t.Faint.Render("o sort · p position · m your games · ⏎ your deep dive"),
+		t.Faint.Render("o sort · p position · m your games · ⏎ your deep dive · s OP.GG"),
 	}
 	nameW := max(8, iw-4-6-7-6-6)
 	head = append(head, t.Faint.Render(w.Fit("CHAMPION", nameW)+w.Fit("POS", 4)+w.FitRight("PICKS", 6)+w.FitRight("WIN", 7)+w.FitRight("PICK%", 6)+w.FitRight("BANS", 6)))

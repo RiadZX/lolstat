@@ -83,3 +83,23 @@ func TestLive(t *testing.T) {
 		t.Fatalf("unknown champion: %v", err)
 	}
 }
+
+func TestParseLaneMeta(t *testing.T) {
+	b, err := os.ReadFile("testdata/lane_meta.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := ParseLaneMeta(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lane := range LaneNames {
+		if len(m[lane]) < 10 {
+			t.Fatalf("%s: %d champions", lane, len(m[lane]))
+		}
+	}
+	top := m["top"][0]
+	if top.Name != "Malphite" || top.Games != 60511 || top.WinRate != 0.51 || top.Tier != 1 || top.Rank != 1 || top.BanRate != 0.18 {
+		t.Fatalf("top[0] = %+v", top)
+	}
+}

@@ -70,11 +70,10 @@ func (p *Draft) Guide() []string {
 
 func (p *Meta) Guide() []string {
 	return []string{
-		"Champion stats computed from every player in your own recorded games, not from a stats site. Each game you record adds 10 players, so it grows the more you play.",
-		"Table: PICKS how often a champion was played in your lobbies, WIN its win rate there, PICK% the share of games it was in, BANS how often it was banned, POS the lane it was played most.",
-		"Right: the selected champion as everyone played it: the items kept at the end of the game, keystones, spells and lane matchups (worst first), each with its record.",
-		"o sorts by picks, win rate (3 games or more first) or bans. p limits to one lane. m leaves out your own games so you see only other players. The queue filter (f) applies too. ⏎ opens your own deep dive on the champion.",
-		"With few games a number is an anecdote, not a rate: the panel warns when a champion has fewer than 5 games. For large samples, see OP.GG on the Draft page.",
+		"Two views, s switches between them.",
+		"OP.GG (the default): OP.GG's tier list for a lane, from millions of games. TIER is OP.GG's grade (OP best, then S, A, B, C), ▲▼ how many places a champion moved since OP.GG's last update, WIN, PICK and BAN its rates, GAMES the games behind them, YOU your own record on it in that lane. p or ←→ change the lane (it opens on the lane you play most), o sorts by tier, win, pick or ban rate. On the right: OP.GG's build, runes, skills and matchups for the selected champion at your own rank. The list is fetched at most every 12 hours and still shown offline.",
+		"Your lobbies: champion stats from every player in your own recorded games, 10 per game, so it grows the more you play. PICKS how often a champion was played, WIN its win rate there, PICK% the share of games it was in, BANS how often it was banned, POS the lane it was played most. On the right: the items kept at the end of the game, keystones, spells and lane matchups. o sorts, p limits to one lane, m leaves out your own games, f picks the queue. Few games make anecdotes, not rates: it warns under 5 games.",
+		"⏎ opens your own deep dive on the selected champion in either view.",
 	}
 }
 
