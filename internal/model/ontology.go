@@ -167,6 +167,7 @@ type ChampSelectAction struct {
 	ChampionID int
 	Ally       bool
 	Completed  bool
+	InProgress bool // the action's turn is now
 }
 
 type ChampSelectMember struct {

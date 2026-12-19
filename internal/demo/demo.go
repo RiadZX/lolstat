@@ -56,6 +56,8 @@ type Sim struct {
 	finished []lcu.Match
 	details  map[int64][2][]byte
 	draft    *simDraft // the champion select before the next game
+	pages    []demoPage
+	nextPage int
 	lp       int
 	tier     string
 	div      int // 0=IV .. 3=I
@@ -343,6 +345,9 @@ func (s *Sim) GetRaw(_ context.Context, path string) ([]byte, error) {
 			out = append(out, a)
 		}
 		return json.Marshal(out)
+	}
+	if b, ok := s.controlRaw(path); ok {
+		return b, nil
 	}
 	if b, ok := s.scoutRaw(path); ok {
 		return b, nil
@@ -704,4 +709,122 @@ func (s *Sim) scoutRaw(path string) ([]byte, bool) {
 		return b, true
 	}
 	return nil, false
+}
+
+// ---- the user's actions through the client ----
+
+type demoPage struct {
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	IsEditable bool   `json:"isEditable"`
+	Current    bool   `json:"current"`
+	Primary    int    `json:"primaryStyleId"`
+	Sub        int    `json:"subStyleId"`
+	Perks      []int  `json:"selectedPerkIds"`
+}
+
+func (s *Sim) runePages() []demoPage {
+	if s.pages == nil {
+		s.pages = []demoPage{{ID: 1, Name: "My page", IsEditable: true, Current: true}, {ID: 2, Name: "Ranged", IsEditable: true},
+			{ID: 50, Name: "Recommended", IsEditable: false}}
+		s.nextPage = 100
+	}
+	return s.pages
+}
+
+// controlRaw answers the reads champion select control makes.
+func (s *Sim) controlRaw(path string) ([]byte, bool) {
+	switch path {
+	case "/lol-champ-select/v1/pickable-champion-ids", "/lol-champ-select/v1/bannable-champion-ids":
+		if s.draftProgress(time.Now()) < 0 {
+			return nil, false
+		}
+		var ids []int
+		for _, c := range champions {
+			ids = append(ids, champID(c))
+		}
+		b, _ := json.Marshal(ids)
+		return b, true
+	case "/lol-perks/v1/pages":
+		b, _ := json.Marshal(s.runePages())
+		return b, true
+	case "/lol-perks/v1/inventory":
+		return []byte(`{"ownedPageCount":3}`), true
+	}
+	return nil, false
+}
+
+// RunePages returns the simulated rune pages (for tests).
+func (s *Sim) RunePages() []demoPage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]demoPage(nil), s.runePages()...)
+}
+
+// Do takes the writes lolstat makes in champion select.
+func (s *Sim) Do(_ context.Context, method, path string, body any) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.Marshal(body)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	n := func(k string) int { f, _ := m[k].(float64); return int(f) }
+	if strings.HasPrefix(path, "/lol-champ-select/") && (s.draftProgress(time.Now()) < 0 || s.draft == nil) {
+		return nil, fmt.Errorf("client: no active champion select")
+	}
+	d := s.draft
+	switch {
+	case method == "PATCH" && path == fmt.Sprintf("/lol-champ-select/v1/session/actions/%d", userPickAction):
+		if d.userLocked {
+			return nil, fmt.Errorf("client: already locked in")
+		}
+		d.userHover = n("championId")
+	case method == "PATCH" && path == fmt.Sprintf("/lol-champ-select/v1/session/actions/%d", userBanAction):
+		if d.userBanned {
+			return nil, fmt.Errorf("client: ban already done")
+		}
+		d.userBan = n("championId")
+	case method == "POST" && path == fmt.Sprintf("/lol-champ-select/v1/session/actions/%d/complete", userPickAction):
+		d.lockUser()
+	case method == "POST" && path == fmt.Sprintf("/lol-champ-select/v1/session/actions/%d/complete", userBanAction):
+		d.userBanned = true
+	case method == "PATCH" && path == "/lol-champ-select/v1/session/my-selection":
+		d.spell1, d.spell2 = n("spell1Id"), n("spell2Id")
+	case method == "POST" && path == "/lol-perks/v1/pages":
+		pages := s.runePages()
+		editable := 0
+		for _, p := range pages {
+			if p.IsEditable {
+				editable++
+			}
+		}
+		if editable >= 3 {
+			return nil, fmt.Errorf("client: max pages reached")
+		}
+		for i := range pages {
+			pages[i].Current = false
+		}
+		s.nextPage++
+		perks, _ := m["selectedPerkIds"].([]any)
+		var ids []int
+		for _, x := range perks {
+			f, _ := x.(float64)
+			ids = append(ids, int(f))
+		}
+		name, _ := m["name"].(string)
+		s.pages = append(pages, demoPage{ID: s.nextPage, Name: name, IsEditable: true, Current: true, Primary: n("primaryStyleId"), Sub: n("subStyleId"), Perks: ids})
+	case method == "DELETE" && strings.HasPrefix(path, "/lol-perks/v1/pages/"):
+		id, _ := strconv.Atoi(strings.TrimPrefix(path, "/lol-perks/v1/pages/"))
+		pages := s.runePages()
+		for i, p := range pages {
+			if p.ID == id {
+				s.pages = append(pages[:i], pages[i+1:]...)
+				return nil, nil
+			}
+		}
+		return nil, fmt.Errorf("client: no such page")
+	default:
+		return nil, fmt.Errorf("%s %s: not simulated", method, path)
+	}
+	return nil, nil
 }

@@ -36,11 +36,13 @@ import (
 	"github.com/RiadZX/lolstat/internal/bus"
 	"github.com/RiadZX/lolstat/internal/collector"
 	"github.com/RiadZX/lolstat/internal/config"
+	"github.com/RiadZX/lolstat/internal/control"
 	"github.com/RiadZX/lolstat/internal/demo"
 	"github.com/RiadZX/lolstat/internal/ingest"
 	"github.com/RiadZX/lolstat/internal/source/lcu"
 	"github.com/RiadZX/lolstat/internal/source/liveclient"
 	"github.com/RiadZX/lolstat/internal/source/netlog"
+	"github.com/RiadZX/lolstat/internal/source/opgg"
 	"github.com/RiadZX/lolstat/internal/store"
 	"github.com/RiadZX/lolstat/internal/ui"
 	"github.com/RiadZX/lolstat/internal/ui/pages"
@@ -56,6 +58,7 @@ func main() {
 	backupRepo := fs.String("backup-repo", "", "private git repository for automatic database backups (remembered); \"off\" disables")
 	force := fs.Bool("force", false, "restore: replace an existing database")
 	noIntro := fs.Bool("no-intro", false, "skip the animated intro")
+	offline := fs.Bool("offline", false, "never go online: no OP.GG champion stats")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: lolstat [collect|stats|export|query SQL|rebuild|backup|restore] [flags]")
 		fs.PrintDefaults()
@@ -123,7 +126,7 @@ func main() {
 
 	switch cmd {
 	case "dashboard":
-		runDashboard(cfg, st, live, client, repo, !*noIntro)
+		runDashboard(cfg, st, live, client, repo, !*noIntro, *offline)
 	case "collect":
 		runCollect(cfg, st, live, client, repo)
 	case "backup":
@@ -155,13 +158,19 @@ func main() {
 	}
 }
 
-func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, client collector.ClientSource, repo string, intro bool) {
+func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, client collector.ClientSource, repo string, intro, offline bool) {
 	// Some terminals (recorders, ttyd, older consoles) don't announce colour
 	// support, and the dashboard would fall back to 16 colours.
 	if os.Getenv("LOLSTAT_TRUECOLOR") != "" {
 		lipgloss.SetColorProfile(termenv.TrueColor)
 	}
 	ctx := &pages.Context{Store: st, Theme: theme.Default(), Demo: cfg.Demo, LCU: client}
+	if cc, ok := client.(control.Client); ok {
+		ctx.Control = cc
+	}
+	if !offline {
+		ctx.OPGG = opgg.NewService(st) // champion names, positions and a rank tier are all it sends
+	}
 	ps := []pages.Page{
 		pages.NewOverview(),
 		pages.NewLive(),

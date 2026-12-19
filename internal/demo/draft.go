@@ -7,7 +7,7 @@ import (
 )
 
 // draftLength is how long the simulated champion select lasts (real time).
-const draftLength = 24 * time.Second
+const draftLength = 45 * time.Second
 
 // simDraft is a champion select: the user is the bot laner (cell 3) of the
 // blue team, picks happen in the usual 1-2-2-2-2-1 order after six bans.
@@ -15,6 +15,39 @@ type simDraft struct {
 	ally, enemy [5]int // champion ids by cell (ally cells 0-4, enemy cells 5-9)
 	bans        [6]int
 	hover       int // the user's first hover, swapped for ally[3] before locking
+
+	// what the user did through the client (Do): it overrides the script
+	userHover, userBan     int
+	userLocked, userBanned bool
+	spell1, spell2         int
+}
+
+// the user's actions: their ban is the third, their pick the eighth
+const (
+	userBanAction  = 3
+	userPickAction = 17
+)
+
+var banCells = []int{0, 5, 3, 6, 2, 7}
+
+// lockUser makes the user's hovered champion their pick, swapping it out of
+// any other ally slot that had it.
+func (d *simDraft) lockUser() {
+	if d.userHover == 0 {
+		return
+	}
+	for i := range d.ally {
+		if i != 3 && d.ally[i] == d.userHover {
+			d.ally[i] = d.ally[3]
+		}
+	}
+	for i := range d.enemy {
+		if d.enemy[i] == d.userHover {
+			d.enemy[i] = d.ally[3]
+		}
+	}
+	d.ally[3] = d.userHover
+	d.userLocked = true
 }
 
 // draftProgress returns how far champion select is (0..1), or -1 outside it.
@@ -98,18 +131,33 @@ func (d *simDraft) session(p float64, gameAt time.Time) []byte {
 	var groups [][]action
 	var bans []action
 	for i, b := range d.bans {
-		cell := []int{0, 5, 1, 6, 2, 7}[i]
-		done := p >= banEnd*float64(i+1)/6
+		cell := banCells[i]
+		from, to := banEnd*float64(i)/6, banEnd*float64(i+1)/6
+		done := p >= to
 		c := 0
 		if done {
 			c = b
 		}
-		bans = append(bans, action{ID: i + 1, ActorCellID: cell, ChampionID: c, Type: "ban", Completed: done, IsAllyAction: cell < 5})
+		if cell == 3 { // the user's ban
+			if d.userBan != 0 {
+				c, d.bans[i] = d.userBan, d.userBan
+			}
+			done = done || d.userBanned
+		}
+		bans = append(bans, action{ID: i + 1, ActorCellID: cell, ChampionID: c, Type: "ban", Completed: done, IsAllyAction: cell < 5,
+			IsInProgress: !done && p >= from})
 	}
 	groups = append(groups, bans)
 	lockedAt := map[int]float64{}
-	for k, cell := range pickOrder {
-		lockedAt[cell] = banEnd + (0.92-banEnd)*float64(k+1)/float64(len(pickOrder))
+	// every pick takes one share of the time; the user's turn takes five, so
+	// there is time to try the controls
+	shares, total := 0.0, float64(len(pickOrder)+4)
+	for _, cell := range pickOrder {
+		shares++
+		if cell == 3 {
+			shares += 4
+		}
+		lockedAt[cell] = banEnd + (0.92-banEnd)*shares/total
 	}
 	champ := func(cell int) int {
 		if cell < 5 {
@@ -117,13 +165,24 @@ func (d *simDraft) session(p float64, gameAt time.Time) []byte {
 		}
 		return d.enemy[cell-5]
 	}
+	prev := banEnd
 	for k, cell := range pickOrder {
 		done := p >= lockedAt[cell]
+		if cell == 3 {
+			if done && !d.userLocked && d.userHover != 0 {
+				d.lockUser() // time ran out: the hover is locked in
+			}
+			done = done || d.userLocked
+		}
 		c := 0
 		if done {
 			c = champ(cell)
+		} else if cell == 3 {
+			c = d.userHover
 		}
-		groups = append(groups, []action{{ID: 10 + k, ActorCellID: cell, ChampionID: c, Type: "pick", Completed: done, IsAllyAction: cell < 5}})
+		groups = append(groups, []action{{ID: 10 + k, ActorCellID: cell, ChampionID: c, Type: "pick", Completed: done, IsAllyAction: cell < 5,
+			IsInProgress: !done && p >= prev && p < lockedAt[cell]}})
+		prev = lockedAt[cell]
 	}
 	type member struct {
 		CellID             int    `json:"cellId"`
@@ -142,13 +201,21 @@ func (d *simDraft) session(p float64, gameAt time.Time) []byte {
 		if i == 3 {
 			m.PUUID = "demo-puuid"
 		}
-		if p >= lockedAt[i] {
+		switch {
+		case i == 3 && d.userLocked:
+			m.ChampionID = d.ally[3]
+		case i == 3 && d.userHover != 0:
+			m.ChampionPickIntent = d.userHover
+		case p >= lockedAt[i]:
 			m.ChampionID = d.ally[i]
-		} else if p > 0.05 {
+		case p > 0.05:
 			m.ChampionPickIntent = d.ally[i]
 			if i == 3 && p < lockedAt[3]-0.25 {
 				m.ChampionPickIntent = d.hover // the user changes their mind once
 			}
+		}
+		if i == 3 && d.spell1 != 0 {
+			m.Spell1ID, m.Spell2ID = d.spell1, d.spell2
 		}
 		mine = append(mine, m)
 		e := member{CellID: 5 + i}
@@ -164,4 +231,19 @@ func (d *simDraft) session(p float64, gameAt time.Time) []byte {
 	b, _ := json.Marshal(map[string]any{"gameId": gameAt.Unix(), "queueId": 420, "localPlayerCellId": 3, "actions": groups,
 		"myTeam": mine, "theirTeam": theirs, "timer": map[string]any{"phase": phase, "adjustedTimeLeftInPhase": left}})
 	return b
+}
+
+// SetDraftProgress moves the coming champion select to progress p (0..1),
+// starting it if needed: for tests, and for trying the Draft page. At 0.62
+// it is the user's turn to pick; at 0.10 their ban.
+func (s *Sim) SetDraftProgress(p float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.game != nil {
+		return
+	}
+	s.nextAt = time.Now().Add(time.Duration((1 - p) * float64(draftLength)))
+	if s.draft == nil {
+		s.draft = newDraft(s.rng)
+	}
 }

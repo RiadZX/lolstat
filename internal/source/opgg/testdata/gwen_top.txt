@@ -1,0 +1,11 @@
+class LolGetChampionAnalysis: data
+class Data: summary,strong_counters,core_items,boots,starter_items,runes,skills
+class Summary: average_stats
+class AverageStats: play,win_rate,pick_rate,ban_rate,kda,tier,rank
+class StrongCounter: champion_name,play,win,win_rate
+class CoreItems: ids,ids_names,play,win,pick_rate
+class StarterItems: ids_names,play,win,pick_rate
+class Runes: primary_page_name,primary_rune_names,secondary_page_name,secondary_rune_names,play,win,pick_rate
+class Skills: order,play,win,pick_rate
+
+LolGetChampionAnalysis(Data(Summary(AverageStats(39307,0.51,0.04,0.04,1.88,4,76)),[StrongCounter("Cho'Gath",405,229,0.57),StrongCounter("Dr. Mundo",755,422,0.56),StrongCounter("Kled",225,123,0.55)],CoreItems([2510,4645,3089],["Dusk and Dawn","Shadowflame","Rabadon's Deathcap"],3657,2156,0.28),CoreItems([3047],["Plated Steelcaps"],7440,3632,0.36),StarterItems(["Doran's Ring","Health Potion","Health Potion"],19243,9664,0.83),Runes("Precision",["Conqueror","Presence of Mind","Legend: Alacrity","Last Stand"],"Resolve",["Unflinching","Bone Plating"],7028,3466,0.28),Skills(["Q","E","W","Q","Q","R","Q","E","Q","E","R","E","E","W","W"],11081,6025,0.6)))

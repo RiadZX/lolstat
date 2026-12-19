@@ -296,7 +296,7 @@ func ParseChampSelect(raw []byte) (model.ChampSelect, error) {
 		for _, a := range group {
 			cs.Actions = append(cs.Actions, model.ChampSelectAction{
 				ActionID: a.int("id"), Turn: turn, ActorCell: a.int("actorCellId"), Type: a.str("type"),
-				ChampionID: a.int("championId"), Ally: a.bool("isAllyAction"), Completed: a.bool("completed"),
+				ChampionID: a.int("championId"), Ally: a.bool("isAllyAction"), Completed: a.bool("completed"), InProgress: a.bool("isInProgress"),
 			})
 		}
 	}

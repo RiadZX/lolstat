@@ -8,8 +8,10 @@ import (
 
 	"github.com/RiadZX/lolstat/internal/analytics"
 	"github.com/RiadZX/lolstat/internal/bus"
+	"github.com/RiadZX/lolstat/internal/control"
 	"github.com/RiadZX/lolstat/internal/model"
 	"github.com/RiadZX/lolstat/internal/scout"
+	"github.com/RiadZX/lolstat/internal/source/opgg"
 	"github.com/RiadZX/lolstat/internal/store"
 	"github.com/RiadZX/lolstat/internal/ui/theme"
 )
@@ -48,6 +50,8 @@ type Context struct {
 	ScoutFor    int64
 	DraftScout  map[string]scout.Player // teammates in champion select, by PUUID
 	LCU         scout.Getter            // the League client, for player lookups; nil in tests
+	Control     control.Client          // the League client, to act in champion select; nil when not available
+	OPGG        *opgg.Service           // OP.GG champion stats; nil when offline
 	Net         *bus.Net                // network samples of the game in progress
 	Benchmark   store.Benchmark
 	NetSessions []model.NetSession

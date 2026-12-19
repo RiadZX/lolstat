@@ -11,6 +11,7 @@ import (
 	"github.com/RiadZX/lolstat/internal/source/lcu"
 	"github.com/RiadZX/lolstat/internal/source/liveclient"
 	"github.com/RiadZX/lolstat/internal/source/netlog"
+	"github.com/RiadZX/lolstat/internal/source/opgg"
 	"github.com/RiadZX/lolstat/internal/store"
 	w "github.com/RiadZX/lolstat/internal/ui/widgets"
 )
@@ -27,6 +28,7 @@ type Live struct {
 	pending  bool
 	champs   store.DraftIntel      // your record against / with each champion in this game
 	past     []store.ChampMatchRow // your earlier games on the champion you play now
+	og       opggSlot              // OP.GG's build for your champion and lane
 }
 
 type liveIntelLoaded struct {
@@ -54,15 +56,23 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 		case "s":
 			p.scout = !p.scout
 		}
+	case opggLoaded:
+		p.og.take(m)
 	case liveIntelLoaded:
 		p.intel, p.intelFor, p.pending, p.champs, p.past = m.intel, m.session, false, m.champs, m.past
 	}
+	var ogCmd tea.Cmd
+	if ctx.Live != nil && ctx.Live.Data != nil {
+		if me := ctx.Live.Data.Me(); me != nil {
+			ogCmd = p.og.want(ctx, me.ChampionName, me.Position)
+		}
+	}
 	if ctx.Live == nil || ctx.Live.Data == nil || ctx.Store == nil || p.pending {
-		return nil
+		return ogCmd
 	}
 	sess := ctx.Live.SessionID
 	if p.intel != nil && p.intelFor == sess {
-		return nil
+		return ogCmd
 	}
 	var ids []string
 	for _, pl := range ctx.Live.Data.AllPlayers {
@@ -71,7 +81,7 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 		}
 	}
 	if len(ids) == 0 {
-		return nil
+		return ogCmd
 	}
 	// champion ids for the record against each enemy champion
 	byName := map[string]int{}
@@ -94,7 +104,7 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 	}
 	p.pending = true
 	st := ctx.Store
-	return func() tea.Msg {
+	load := func() tea.Msg {
 		in, _ := st.LiveIntel(ids)
 		if in == nil {
 			in = map[string]store.Intel{}
@@ -106,6 +116,10 @@ func (p *Live) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 		}
 		return liveIntelLoaded{session: sess, intel: in, champs: champs, past: past}
 	}
+	if ogCmd != nil {
+		return tea.Batch(ogCmd, load)
+	}
+	return load
 }
 
 func (p *Live) View(ctx *Context, width, height int) string {
@@ -563,7 +577,7 @@ func (p *Live) pastBuilds(ctx *Context, me *liveclient.Player, width, height int
 			rows = append(rows, r)
 		}
 	}
-	if len(rows) == 0 {
+	if len(rows) == 0 && !p.og.ready() {
 		return w.Panel(t, title, t.Faint.Render("No earlier games on "+me.ChampionName+" with a\nknown build yet."), width, height, false)
 	}
 	owned := map[int]bool{}
@@ -571,6 +585,59 @@ func (p *Live) pastBuilds(ctx *Context, me *liveclient.Player, width, height int
 		owned[it.ItemID] = true
 	}
 	gold := lipgloss.NewStyle().Foreground(t.Gold)
+	var top []string
+	if p.og.ready() && len(p.og.a.Core.IDs) > 0 {
+		// OP.GG's core and later items, ticked when owned; the first missing one is next
+		var parts []string
+		next := ""
+		ids := append([]int{}, p.og.a.Core.IDs...)
+		for _, opts := range [][]opgg.Build{p.og.a.Fourth, p.og.a.Fifth, p.og.a.Sixth} {
+			if len(opts) > 0 && len(opts[0].IDs) > 0 {
+				ids = append(ids, opts[0].IDs[0])
+			}
+		}
+		// item names from the client, else from OP.GG's own answer
+		ogNames := map[int]string{}
+		for _, b := range append([]opgg.Build{p.og.a.Core, p.og.a.Boots}, append(append(p.og.a.Fourth, p.og.a.Fifth...), p.og.a.Sixth...)...) {
+			for i, id := range b.IDs {
+				if i < len(b.Names) {
+					ogNames[id] = b.Names[i]
+				}
+			}
+		}
+		name := func(id int) string {
+			if n := ctx.ItemNames[id]; n != "" {
+				return n
+			}
+			if n := ogNames[id]; n != "" {
+				return n
+			}
+			return itemName(ctx, id)
+		}
+		seen := map[int]bool{}
+		for _, id := range ids {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			if owned[id] {
+				parts = append(parts, t.Win.Render("✓")+t.Faint.Render(name(id)))
+			} else {
+				if next == "" {
+					next = name(id)
+				}
+				parts = append(parts, gold.Render(name(id)))
+			}
+		}
+		top = append(top, t.Accent.Render("OP.GG")+t.Faint.Render(" · "+p.og.a.Tier+" · ")+lipgloss.NewStyle().Foreground(wrColor(t, p.og.a.Core.WinRate(), p.og.a.Core.Games)).Render(pct(p.og.a.Core.WinRate()))+t.Faint.Render(" with this core"))
+		for _, l := range wrapPlain(strings.Join(parts, t.Faint.Render(" › ")), iw) {
+			top = append(top, l)
+		}
+		if next != "" {
+			top = append(top, t.Label.Render("next: ")+gold.Bold(true).Render(next))
+		}
+		top = append(top, "")
+	}
 	itemList := func(r store.ChampMatchRow) string {
 		sep, timed := " · ", false
 		for _, b := range r.Items {
@@ -588,7 +655,7 @@ func (p *Live) pastBuilds(ctx *Context, me *liveclient.Player, width, height int
 		}
 		return strings.Join(names, sep)
 	}
-	var lines []string
+	lines := top
 
 	// against the current lane opponent
 	byName := map[string]int{}
@@ -636,6 +703,10 @@ func (p *Live) pastBuilds(ctx *Context, me *liveclient.Player, width, height int
 	}
 
 	// usual build over all games on the champion
+	if len(rows) == 0 {
+		lines = append(lines, t.Faint.Render("No earlier games of yours on "+me.ChampionName+" with a known build."))
+		return w.Panel(t, title, strings.Join(lines, "\n"), width, height, false)
+	}
 	stats, n := store.BuildStats(rows, nil)
 	lines = append(lines, t.Label.Render("Usually · "+itoa(n)+" games")+t.Faint.Render("   ✓ = you have it"))
 	for _, s := range store.BuildOrder(stats, 0, 0) {

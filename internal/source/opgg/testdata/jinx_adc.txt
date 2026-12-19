@@ -1,0 +1,10 @@
+class LolGetChampionAnalysis: data
+class Data: summary,strong_counters,weak_counters,core_items,boots,starter_items,fourth_items,fifth_items,sixth_items,summoner_spells,runes,skills
+class Summary: average_stats
+class AverageStats: play,win_rate,pick_rate,ban_rate,kda,tier,rank
+class StrongCounter: champion_id,champion_name,play,my_win_rate
+class CoreItems: ids,ids_names,play,win,pick_rate
+class Runes: primary_page_id,primary_page_name,primary_rune_ids,primary_rune_names,secondary_page_id,secondary_page_name,secondary_rune_ids,secondary_rune_names,stat_mod_ids,stat_mod_names,play,win,pick_rate
+class Skills: order,play,win,pick_rate
+
+LolGetChampionAnalysis(Data(Summary(AverageStats(80395,0.51,0.12,0.04,2.14,1,18)),[StrongCounter(429,"Kalista",542,0.56),StrongCounter(804,"Yunara",1908,0.53),StrongCounter(236,"Lucian",1506,0.53)],[StrongCounter(800,"Mel",222,0.43),StrongCounter(112,"Viktor",152,0.43),StrongCounter(55,"Katarina",122,0.44)],CoreItems([2523,3085,3031],["Hexoptics C44","Runaan's Hurricane","Infinity Edge"],18974,11033,0.35),CoreItems([3006],["Berserker's Greaves"],67600,34721,0.95),CoreItems([1086,2003,2003],["Doran's Bow","Health Potion","Health Potion"],57612,29515,0.79),[CoreItems([3036],["Lord Dominik's Regards"],14114,8668,0.43),CoreItems([3031],["Infinity Edge"],7610,4404,0.23),CoreItems([3033],["Mortal Reminder"],4176,2298,0.13)],[CoreItems([3026],["Guardian Angel"],4897,2987,0.36),CoreItems([3072],["Bloodthirster"],3635,2183,0.27),CoreItems([2523],["Hexoptics C44"],709,409,0.05)],[CoreItems([3026],["Guardian Angel"],1553,953,0.34),CoreItems([3072],["Bloodthirster"],1105,628,0.24),CoreItems([3139],["Mercurial Scimitar"],367,222,0.08)],CoreItems([4,21],[4,21],61554,31434,0.86),Runes(8000,"Precision",[8008,8009,9103,8014],["Lethal Tempo","Presence of Mind","Legend: Bloodline","Coup de Grace"],8200,"Sorcery",[8233,8236],["Absolute Focus","Gathering Storm"],[5005,5008,5001],[5005,5008,5001],28318,14416,0.36),Skills(["Q","W","E","Q","Q","R","Q","W","Q","W","R","W","W","E","E"],17502,10353,0.41)))

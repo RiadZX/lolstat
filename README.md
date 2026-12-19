@@ -349,6 +349,12 @@ Flags: `--league-dir` (default `C:\Riot Games\League of Legends`), `--data-dir`
 washed out (some terminals don't announce truecolor support), set
 `LOLSTAT_TRUECOLOR=1`; `--no-intro` skips the intro.
 
+## OP.GG
+
+Champion stats (builds, runes, skill order, counters, win rates by rank) come from OP.GG's public MCP endpoint (`https://mcp-api.op.gg/mcp`), filtered to your own rank tier. lolstat sends only champion names, positions and a rank tier, never your name or anything else about you. Each champion page is fetched at most every 12 hours, cached in the database (raw, as `opgg.champion` documents) and still shown when offline. Start with `--offline` to never go online.
+
+Writing to the client (hover, lock in, ban, rune page, summoner spells) happens only on your key press. Lock in and ban need the key twice. Rune pages: lolstat only ever replaces a page it made itself (named `lolstat …`); with no free slot it says so instead of touching your pages.
+
 ## Pages
 
 1. **Overview**: profile, rank (Solo or Flex, whichever you play or filter), headline stats with last-10 deltas, form, rolling win rate, LP chart, top champions, recent games, insights
@@ -358,7 +364,7 @@ washed out (some terminals don't announce truecolor support), set
 5. **Trends**: rolling win rate, KDA, CS/min and damage/min, plus win rate by time of day, weekday, game length and role
 6. **Network**: connection quality for every match, from League's own logs
 7. **Players**: everyone you've played with or against
-8. **Draft**: switches on automatically in champion select. Your pool for your position ranked by record (best fit ★, taken picks struck out), your record with each ally's champion and against each enemy pick (overall and in lane), your recent games on the champion you hover, and ban ideas from the lane opponents you lose to most
+8. **Draft**: opens by itself in champion select and works as a remote for it. Browse your pool for your position (best fit ★, taken picks struck out) or search every champion with `/`; each shows your record and OP.GG's page for your rank: win/pick/ban rate, core items, boots, 4th to 6th item options with win rates, runes, spells, a skill order grid, and good and bad matchups. `⏎` hovers the champion in the client, `L` twice locks it in (or bans it on your ban turn, with ban suggestions from the lane opponents you lose to and the counters of your pick), `R` saves OP.GG's rune page and selects it, `F` sets OP.GG's summoner spells with Flash on the key you keep it on. Also your record with each ally's champion and against each enemy pick, teammates' rank and games on their pick, and your recent games on the champion
 9. **Meta**: the lobby meta, built from every player in the games lolstat recorded: pick, win and ban rates by position, and for each champion the core items, runes, summoner spells and lane matchups (worst first). Like a stats site, but for the lobbies you actually play in; it grows with every game
 
 Player lookup: open the command palette (`ctrl+k`) and type any Riot ID with its tag, like `Name#EUW`, then pick "Look up". It shows their solo and flex rank, last 20 games, champions, streak and the games you've shared, all read from the League client.

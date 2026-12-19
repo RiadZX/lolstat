@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/RiadZX/lolstat/internal/analytics"
@@ -27,16 +27,33 @@ type Draft struct {
 	pending string
 	intel   store.DraftIntel
 	loaded  bool
-	cursor  int // row in the pool table
+
+	// the champion picker
+	cursor    int
+	offset    int
+	search    []rune
+	searching bool
+	pickable  map[int]bool // champions the client lets the user pick (or ban)
+	pickFor   string       // game and action type pickable belongs to
+	spells    map[int]string
+
+	og      opggSlot // OP.GG page of the champion under the cursor
+	ogMine  opggSlot // OP.GG page of the user's own champion (for runes and spells)
+	posPick int      // OP.GG position override for blind queues: index into metaPositions
+
+	// actions and their outcome
+	status    string
+	statusBad bool
+	statusAt  time.Time
+	armed     int // champion waiting for a second L to lock in
+	armedAt   time.Time
+	busy      bool
+	panel     int // middle bottom panel: 0 OP.GG, 1 recent games
 }
 
 func NewDraft() *Draft { return &Draft{} }
 
 func (p *Draft) Title() string { return "Draft" }
-
-func (p *Draft) Help() []Binding {
-	return []Binding{{"↑↓", "pool"}, {"⏎", "champion deep dive"}}
-}
 
 type draftIntelLoaded struct {
 	key   string
@@ -63,75 +80,6 @@ func draftQuery(cs *model.ChampSelect) (pos string, mine int, allies, enemies []
 	}
 	key = fmt.Sprint(pos, mine, allies, enemies, puuids)
 	return
-}
-
-func (p *Draft) Update(msg tea.Msg, ctx *Context) tea.Cmd {
-	switch m := msg.(type) {
-	case draftIntelLoaded:
-		if m.key == p.pending {
-			p.intel, p.key, p.loaded, p.pending = m.intel, m.key, true, ""
-		}
-		return nil
-	case tea.KeyMsg:
-		switch m.String() {
-		case "up", "k":
-			p.cursor = max(0, p.cursor-1)
-		case "down", "j":
-			p.cursor = min(max(0, len(p.intel.Pool)-1), p.cursor+1)
-		case "enter":
-			if p.cursor < len(p.intel.Pool) {
-				id := p.intel.Pool[p.cursor].ChampionID
-				return Send(Push{Page: NewChampionDetail(champName(ctx, id), id)})
-			}
-		}
-	}
-	if ctx.Draft == nil || ctx.Store == nil {
-		return nil
-	}
-	pos, mine, allies, enemies, puuids, key := draftQuery(ctx.Draft)
-	if key == p.key || key == p.pending {
-		return nil
-	}
-	p.pending = key
-	st := ctx.Store
-	return func() tea.Msg {
-		in, _ := st.DraftIntel(pos, mine, allies, enemies, puuids)
-		return draftIntelLoaded{key: key, intel: in}
-	}
-}
-
-func (p *Draft) View(ctx *Context, width, height int) string {
-	t := ctx.Theme
-	if ctx.Draft == nil {
-		msg := []string{"", t.Big.Render("Waiting for champion select"), "",
-			t.Label.Render("This page opens by itself when champion select starts. It shows your record on the"),
-			t.Label.Render("champion you hover, against every enemy pick and with every ally pick, and which of"),
-			t.Label.Render("your champions fit best against what the enemy has picked."),
-			"", t.Faint.Render("Names the client hides in champion select are never looked up.")}
-		return box(t, "Draft", "", strings.Join(msg, "\n"), width, height)
-	}
-	cs := ctx.Draft
-	head := p.header(ctx, cs, width)
-	bodyH := height - 1
-	teamH := 7
-	cols := w.Split(width, 5, 7, 5)
-	mid := p.mine(ctx, cs, cols[1], teamH+3)
-	left := p.team(ctx, cs, 1, cols[0], teamH+3)
-	right := p.team(ctx, cs, 2, cols[2], teamH+3)
-	top := w.Row(left, mid, right)
-	restH := bodyH - (teamH + 3)
-	if restH < 4 {
-		return w.Block(head+"\n"+top, width, height)
-	}
-	var bottom string
-	if width >= 140 {
-		bcols := w.Split(width, 5, 4, 4)
-		bottom = w.Row(p.pool(ctx, cs, bcols[0], restH), p.recent(ctx, cs, bcols[1], restH), p.intelPanel(ctx, cs, bcols[2], restH))
-	} else {
-		bcols := w.Split(width, 3, 2)
-		bottom = w.Row(p.pool(ctx, cs, bcols[0], restH), p.intelPanel(ctx, cs, bcols[1], restH))
-	}
-	return w.Block(head+"\n"+top+"\n"+bottom, width, height)
 }
 
 func (p *Draft) header(ctx *Context, cs *model.ChampSelect, width int) string {
@@ -306,75 +254,6 @@ func (p *Draft) mine(ctx *Context, cs *model.ChampSelect, width, height int) str
 	return box(t, "Your pick", "", strings.Join(lines, "\n"), width, height)
 }
 
-// pool is the user's champions for this position, best fit first.
-func (p *Draft) pool(ctx *Context, cs *model.ChampSelect, width, height int) string {
-	t := ctx.Theme
-	iw, ih := boxInner(width, height)
-	pos := ""
-	if me, ok := cs.Me(); ok {
-		pos = strings.ToUpper(me.Position)
-	}
-	title := "Your pool"
-	if pos != "" {
-		title += " · " + pos
-	}
-	if !p.loaded {
-		return box(t, title, "", t.Faint.Render("loading…"), width, height)
-	}
-	if len(p.intel.Pool) == 0 {
-		return box(t, title, "", t.Faint.Render("No games in this position yet."), width, height)
-	}
-	taken := map[int]bool{}
-	for _, m := range cs.Members {
-		if m.ChampionID != 0 && !(m.Team == 1 && m.CellID == cs.MyCell) {
-			taken[m.ChampionID] = true
-		}
-	}
-	b1, b2 := cs.Bans()
-	for _, id := range append(b1, b2...) {
-		taken[id] = true
-	}
-	// best fit: win rate pulled towards 50% when there are few games, plus how
-	// it went against the champions they've picked
-	pool := append([]store.PoolChamp(nil), p.intel.Pool...)
-	score := func(c store.PoolChamp) float64 {
-		s := (float64(c.Wins) + 2) / (float64(c.Games) + 4)
-		if c.VsPicks.Games > 0 {
-			s += 0.5 * ((float64(c.VsPicks.Wins)+1)/(float64(c.VsPicks.Games)+2) - 0.5)
-		}
-		if taken[c.ChampionID] {
-			s -= 10
-		}
-		return s
-	}
-	sort.SliceStable(pool, func(i, j int) bool { return score(pool[i]) > score(pool[j]) })
-	p.intel.Pool = pool
-	p.cursor = min(p.cursor, len(pool)-1)
-	cw := max(8, iw-7-11-6-16-2)
-	lines := []string{t.Faint.Render("  " + w.Fit("CHAMPION", cw) + w.FitRight("GAMES", 7) + w.FitRight("RECORD", 11) + w.FitRight("KDA", 6) + w.FitRight("VS THEIR PICKS", 16))}
-	for i, c := range pool {
-		if len(lines) >= ih {
-			break
-		}
-		mark := "  "
-		if i == p.cursor {
-			mark = t.Me.Render("▌ ")
-		}
-		name := t.Value.Render(champName(ctx, c.ChampionID))
-		if taken[c.ChampionID] {
-			name = t.Faint.Strikethrough(true).Render(champName(ctx, c.ChampionID))
-		} else if i == 0 {
-			name += t.Win.Render(" ★")
-		}
-		kda := (c.Kills + c.Assists) / max(1, c.Deaths)
-		lines = append(lines, mark+w.Fit(name, cw)+t.Label.Render(w.FitRight(itoa(c.Games), 7))+
-			w.FitRight(draftRec(t, c.Record), 11)+lipgloss.NewStyle().Foreground(kdaColor(t, kda)).Render(w.FitRight(f1(kda), 6))+
-			w.FitRight(draftRec(t, c.VsPicks), 16))
-	}
-	return box(t, title, "★ BEST FIT", strings.Join(lines, "\n"), width, height)
-}
-
-// intelPanel lists plain-language observations for this draft.
 func (p *Draft) intelPanel(ctx *Context, cs *model.ChampSelect, width, height int) string {
 	t := ctx.Theme
 	iw, ih := boxInner(width, height)

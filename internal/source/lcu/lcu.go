@@ -5,6 +5,7 @@
 package lcu
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -92,6 +93,59 @@ func (c *Client) GetRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: HTTP %d", path, resp.StatusCode)
 	}
 	return io.ReadAll(resp.Body)
+}
+
+// Do sends a request that changes something in the client (hover or lock a
+// champion, save a rune page...) and returns the response body. body is sent
+// as JSON when not nil.
+func (c *Client) Do(ctx context.Context, method, path string, body any) ([]byte, error) {
+	c.mu.Lock()
+	if c.creds == nil {
+		cr, err := readLockfile(c.lockfile)
+		if err != nil {
+			c.mu.Unlock()
+			return nil, err
+		}
+		c.creds = &cr
+	}
+	cr := *c.creds
+	c.mu.Unlock()
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://127.0.0.1:"+cr.port+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth("riot", cr.password)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.mu.Lock()
+		c.creds = nil
+		c.mu.Unlock()
+		return nil, ErrClientClosed
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode/100 != 2 {
+		var e struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(out, &e) == nil && e.Message != "" {
+			return nil, fmt.Errorf("client: %s", e.Message)
+		}
+		return nil, fmt.Errorf("%s %s: HTTP %d", method, path, resp.StatusCode)
+	}
+	return out, nil
 }
 
 // Running reports whether the client's lockfile exists.
