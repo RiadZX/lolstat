@@ -171,6 +171,7 @@ func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, cl
 		pages.NewNetwork(),
 		pages.NewPlayers(),
 		pages.NewDraft(),
+		pages.NewMeta(),
 	}
 	var col *collector.Collector
 	var opts []ui.Option
