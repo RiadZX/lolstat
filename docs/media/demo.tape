@@ -23,8 +23,14 @@ Type "./lolstat.exe --demo --data-dir $env:TEMP\lolstat-rec"
 Sleep 400ms
 Enter
 
-# intro, then the live game takes over
-Sleep 7s
+# intro, then champion select: the Draft page opens by itself
+Sleep 15s
+Down
+Sleep 1200ms
+Down
+Sleep 6s
+# the game starts and the Live page takes over
+Sleep 5s
 
 # Overview
 Type "1"
