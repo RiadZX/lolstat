@@ -161,7 +161,7 @@ func runDashboard(cfg config.Config, st *store.Store, live liveclient.Source, cl
 	if os.Getenv("LOLSTAT_TRUECOLOR") != "" {
 		lipgloss.SetColorProfile(termenv.TrueColor)
 	}
-	ctx := &pages.Context{Store: st, Theme: theme.Default(), Demo: cfg.Demo}
+	ctx := &pages.Context{Store: st, Theme: theme.Default(), Demo: cfg.Demo, LCU: client}
 	ps := []pages.Page{
 		pages.NewOverview(),
 		pages.NewLive(),

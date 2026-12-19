@@ -47,6 +47,7 @@ type Context struct {
 	Scout       map[string]scout.Player // other players of the live game by Riot ID, for session ScoutFor
 	ScoutFor    int64
 	DraftScout  map[string]scout.Player // teammates in champion select, by PUUID
+	LCU         scout.Getter            // the League client, for player lookups; nil in tests
 	Net         *bus.Net                // network samples of the game in progress
 	Benchmark   store.Benchmark
 	NetSessions []model.NetSession

@@ -361,6 +361,8 @@ washed out (some terminals don't announce truecolor support), set
 8. **Draft**: switches on automatically in champion select. Your pool for your position ranked by record (best fit ★, taken picks struck out), your record with each ally's champion and against each enemy pick (overall and in lane), your recent games on the champion you hover, and ban ideas from the lane opponents you lose to most
 9. **Meta**: the lobby meta, built from every player in the games lolstat recorded: pick, win and ban rates by position, and for each champion the core items, runes, summoner spells and lane matchups (worst first). Like a stats site, but for the lobbies you actually play in; it grows with every game
 
+Player lookup: open the command palette (`ctrl+k`) and type any Riot ID with its tag, like `Name#EUW`, then pick "Look up". It shows their solo and flex rank, last 20 games, champions, streak and the games you've shared, all read from the League client.
+
 Keys: `tab`/`1-9` switch pages, `f` queue filter, `r` sync now, `?` help, `q` quit.
 Mouse: click tabs, scroll lists.
 

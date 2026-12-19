@@ -68,6 +68,7 @@ type palette struct {
 	items   []paletteItem
 	hits    []paletteHit
 	openAt  time.Time
+	lookup  paletteItem // "look up Name#TAG", made from the query
 }
 
 type paletteIndexMsg struct {
@@ -209,6 +210,13 @@ func (a *App) filterPalette() {
 			}
 		}
 	} else {
+		// a Riot ID: offer to look the player up through the client
+		if name, tag, ok := strings.Cut(q, "#"); ok && strings.TrimSpace(name) != "" && strings.TrimSpace(tag) != "" && a.ctx.LCU != nil {
+			id := strings.TrimSpace(name) + "#" + strings.TrimSpace(tag)
+			p.lookup = paletteItem{cat: catAction, title: "Look up " + id, sub: "rank and last 20 games, from the League client",
+				run: func(*App) tea.Cmd { return pages.Send(pages.Push{Page: pages.NewLookup(id)}) }}
+			p.hits = append(p.hits, paletteHit{item: &p.lookup, score: 1 << 20})
+		}
 		for i := range p.items {
 			it := &p.items[i]
 			s, pos, ok := fuzzy(q, it.title)
