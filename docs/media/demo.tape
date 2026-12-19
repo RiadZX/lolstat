@@ -24,13 +24,36 @@ Sleep 400ms
 Enter
 
 # intro, then champion select: the Draft page opens by itself
-Sleep 15s
+Sleep 10s
+# browse the pool: the OP.GG panel follows the cursor
 Down
+Sleep 1800ms
+Down
+Sleep 1800ms
+Up
 Sleep 1200ms
-Down
-Sleep 6s
+Up
+Sleep 1000ms
+# search every champion
+Type "/"
+Sleep 300ms
+Type "ez"
+Sleep 2200ms
+Escape
+Sleep 10500ms
+# our turn: hover, lock in, then runes and spells from OP.GG
+Enter
+Sleep 2000ms
+Type "L"
+Sleep 900ms
+Type "L"
+Sleep 2500ms
+Type "R"
+Sleep 2500ms
+Type "F"
+Sleep 3000ms
 # the game starts and the Live page takes over
-Sleep 5s
+Sleep 6s
 
 # Overview
 Type "1"
