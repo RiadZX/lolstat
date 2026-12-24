@@ -33,13 +33,22 @@ func fakeOPGG(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	guides := map[string][]byte{}
+	for k, f := range map[string]string{"GWEN|GWEN": "gwen_vs_gwen", "GWEN|DARIUS": "gwen_vs_darius", "DARIUS|DARIUS": "darius_vs_gwen"} {
+		b, err := os.ReadFile("../source/opgg/testdata/" + f + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		guides[k] = b
+	}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		var req struct {
 			ID     int    `json:"id"`
 			Method string `json:"method"`
 			Params struct {
-				Name string `json:"name"`
+				Name      string            `json:"name"`
+				Arguments map[string]string `json:"arguments"`
 			} `json:"params"`
 		}
 		_ = json.Unmarshal(b, &req)
@@ -49,8 +58,14 @@ func fakeOPGG(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
 		case "tools/call":
 			text := page
-			if req.Params.Name == "lol_list_lane_meta_champions" {
+			switch req.Params.Name {
+			case "lol_list_lane_meta_champions":
 				text = lanes
+			case "lol_get_lane_matchup_guide":
+				text = guides[req.Params.Arguments["my_champion"]+"|"+req.Params.Arguments["opponent_champion"]]
+				if text == nil {
+					text = guides["GWEN|GWEN"]
+				}
 			}
 			out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"content": []map[string]any{{"type": "text", "text": string(text)}}}})
 			_, _ = w.Write(out)
@@ -368,5 +383,60 @@ func TestMetaOPGG(t *testing.T) {
 	key("s")
 	if f := ansi.Strip(app.View()); !strings.Contains(strings.ToUpper(f), "LOBBY META") {
 		t.Fatalf("s did not switch to the lobby meta:\n%s", f)
+	}
+}
+
+// TestCounters opens Gwen top's counters: the full list, how to play the
+// selected matchup and who to pick into it, at two sizes.
+func TestCounters(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := demo.Seed(st); err != nil {
+		t.Fatal(err)
+	}
+	srv := fakeOPGG(t)
+	defer srv.Close()
+	svc := opgg.NewService(st)
+	svc.Client.URL = srv.URL
+	ctx := &pages.Context{Store: st, Theme: theme.Default(), Demo: true, OPGG: svc}
+	app := New(ctx, []pages.Page{pages.NewMeta()}, nil)
+	feed := func(msg tea.Msg) {
+		_, cmd := app.Update(msg)
+		drain(app, cmd, 0)
+	}
+	feed(load(st)())
+	feed(tea.WindowSizeMsg{Width: 160, Height: 45})
+	feed(pages.Push{Page: pages.NewCounters("Gwen", 887, "TOP", "Darius")})
+	out := os.Getenv("LOLSTAT_RENDER_DIR")
+	for _, size := range [][2]int{{160, 45}, {100, 30}} {
+		feed(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		f := ansi.Strip(app.View())
+		for _, want := range []string{"Gwen vs Darius", "Darius has the lane advantage", "Defensive", "Conqueror", "Pick into Darius"} {
+			if size[0] == 160 && !strings.Contains(strings.ToLower(f), strings.ToLower(want)) {
+				t.Fatalf("missing %q:\n%s", want, f)
+			}
+		}
+		for _, l := range strings.Split(f, "\n") {
+			if ansi.StringWidth(l) > size[0] {
+				t.Fatalf("too wide at %v: %q", size, l)
+			}
+		}
+		if out != "" {
+			_ = os.WriteFile(filepath.Join(out, "counters_"+itoa(size[0])+".txt"), []byte(f), 0o644)
+		}
+	}
+	// Darius is a good matchup for Gwen: it opens under Best matchups
+	if f := ansi.Strip(app.View()); !strings.Contains(f, "▌ Darius") {
+		t.Fatalf("Darius not selected:\n%s", f)
+	}
+	// into the pick suggestions, open one: its own counters page
+	feed(tea.KeyMsg{Type: tea.KeyRight})
+	feed(tea.KeyMsg{Type: tea.KeyDown})
+	feed(tea.KeyMsg{Type: tea.KeyEnter})
+	if f := ansi.Strip(app.View()); !strings.Contains(f, "COUNTERS · ") || strings.Contains(f, "COUNTERS · GWEN") {
+		t.Fatalf("enter on a pick did not open its counters:\n%s", f)
 	}
 }

@@ -167,3 +167,38 @@ func idList(ids []int) string {
 	}
 	return strings.Join(parts, ",")
 }
+
+// LaneRecords is the user's history in one position (TOP, JUNGLE, MIDDLE,
+// BOTTOM, UTILITY): their record on champ against each lane opponent, and
+// their record on every champion they played there. Remakes are left out.
+func (s *Store) LaneRecords(position string, champ int) (vsLane, pool map[int]Record, err error) {
+	vsLane, pool = map[int]Record{}, map[int]Record{}
+	const mine = `FROM match_participant me
+		JOIN account ac ON ac.puuid = me.puuid
+		JOIN match m ON m.match_id = me.match_id AND COALESCE(m.remake,0) = 0`
+	collect := func(dst map[int]Record, q string, args ...any) error {
+		rows, err := s.db.Query(q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int
+			var r Record
+			if err := rows.Scan(&id, &r.Games, &r.Wins); err != nil {
+				return err
+			}
+			dst[id] = r
+		}
+		return rows.Err()
+	}
+	pos := strings.ToUpper(position)
+	if err = collect(vsLane, `SELECT o.champion_id, COUNT(*), COALESCE(SUM(me.win),0) `+mine+`
+		JOIN match_participant o ON o.match_id = me.match_id AND o.team_id <> me.team_id AND o.position = me.position
+		WHERE me.position = ? AND me.champion_id = ? GROUP BY o.champion_id`, pos, champ); err != nil {
+		return
+	}
+	err = collect(pool, `SELECT me.champion_id, COUNT(*), COALESCE(SUM(me.win),0) `+mine+`
+		WHERE me.position = ? GROUP BY me.champion_id`, pos)
+	return
+}

@@ -68,7 +68,7 @@ func NewMeta() Page { return &Meta{} }
 func (p *Meta) Title() string { return "Meta" }
 func (p *Meta) Help() []Binding {
 	if !p.lobbies {
-		return []Binding{{"↑↓", "champion"}, {"p", "lane"}, {"o", "sort: tier, win, pick, ban rate"}, {"⏎", "your deep dive"}, {"s", "switch to your lobbies' meta"}}
+		return []Binding{{"↑↓", "champion"}, {"p", "lane"}, {"o", "sort: tier, win, pick, ban rate"}, {"c", "counters and how to beat them"}, {"⏎", "your deep dive"}, {"s", "switch to your lobbies' meta"}}
 	}
 	return []Binding{{"↑↓", "champion"}, {"o", "sort"}, {"p", "position"}, {"m", "include / leave out your games"}, {"⏎", "your deep dive"}, {"s", "switch to OP.GG"}}
 }
@@ -167,6 +167,11 @@ func (p *Meta) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 					if id := champIDByName(ctx, rows[p.cursor].Name); id != 0 {
 						return Send(Push{Page: NewChampionDetail(champName(ctx, id), id)})
 					}
+				}
+			case "c":
+				if rows := p.ogRows(); p.cursor < len(rows) {
+					name := rows[p.cursor].Name
+					return Send(Push{Page: NewCounters(name, champIDByName(ctx, name), laneToPos[opgg.LaneNames[p.lane]], "")})
 				}
 			}
 			return p.ogUpdate(ctx)

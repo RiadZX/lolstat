@@ -65,6 +65,7 @@ func (p *Draft) Guide() []string {
 		"Middle: OP.GG's stats for the champion under the cursor in your lane and at your rank: win, pick and ban rate, core items, boots, 4th to 6th options, runes, spells, skill order and matchups. p changes the lane it shows.",
 		"⏎ hovers the champion in the client. L twice locks it in or bans it. R saves OP.GG's runes as a page named 'lolstat …' and selects it (your own pages are never touched). F sets OP.GG's summoner spells and keeps Flash on your usual key.",
 		"Top: your record with each ally's champion and against each enemy pick, teammates' rank and games on their pick.",
+		"c opens the counters of the champion under the cursor: who beats it in your lane, how to play into them (lane advantage, runes, boots) and who to pick into them instead.",
 	}
 }
 
@@ -73,7 +74,7 @@ func (p *Meta) Guide() []string {
 		"Two views, s switches between them.",
 		"OP.GG (the default): OP.GG's tier list for a lane, from millions of games. TIER is OP.GG's grade (OP best, then S, A, B, C), ▲▼ how many places a champion moved since OP.GG's last update, WIN, PICK and BAN its rates, GAMES the games behind them, YOU your own record on it in that lane. p or ←→ change the lane (it opens on the lane you play most), o sorts by tier, win, pick or ban rate. On the right: OP.GG's build, runes, skills and matchups for the selected champion at your own rank. The list is fetched at most once a day and still shown offline.",
 		"Your lobbies: champion stats from every player in your own recorded games, 10 per game, so it grows the more you play. PICKS how often a champion was played, WIN its win rate there, PICK% the share of games it was in, BANS how often it was banned, POS the lane it was played most. On the right: the items kept at the end of the game, keystones, spells and lane matchups. o sorts, p limits to one lane, m leaves out your own games, f picks the queue. Few games make anecdotes, not rates: it warns under 5 games.",
-		"⏎ opens your own deep dive on the selected champion in either view.",
+		"c opens the counters of the selected OP.GG champion: who beats it in the lane, how to play into them and who to pick instead. ⏎ opens your own deep dive on the selected champion in either view.",
 	}
 }
 
@@ -93,7 +94,7 @@ func (m *Match) Guide() []string {
 func (p *ChampionDetail) Guide() []string {
 	return []string{
 		"Your games on one champion: results, the build you used and how it did, matchups, results by game length and over time, and your recent games on it.",
-		"m switches matchups between your lane opponent only and every enemy in the game. ⏎ opens the selected game.",
+		"m switches matchups between your lane opponent only and every enemy in the game. ⏎ opens the selected game. c opens OP.GG's counters for the champion in the lane you play it in most.",
 	}
 }
 

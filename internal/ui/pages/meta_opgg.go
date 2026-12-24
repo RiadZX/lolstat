@@ -167,7 +167,7 @@ func (p *Meta) ogTable(ctx *Context, width, height int) string {
 	}
 	head := []string{
 		strings.Join(tabs, t.Faint.Render("│")) + t.Faint.Render("   p lane"),
-		t.Label.Render(itoa(len(rows))+" champions · OP.GG's default ranks · sort: "+opggSorts[p.ogSort]) + t.Faint.Render(" · o sort · s your lobbies"),
+		t.Label.Render(itoa(len(rows))+" champions · OP.GG's default ranks · sort: "+opggSorts[p.ogSort]) + t.Faint.Render(" · o sort · c counters · s your lobbies"),
 	}
 	// columns drop out on narrow screens: games first, then bans
 	youW := 8

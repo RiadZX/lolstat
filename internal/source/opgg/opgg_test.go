@@ -103,3 +103,43 @@ func TestParseLaneMeta(t *testing.T) {
 		t.Fatalf("top[0] = %+v", top)
 	}
 }
+
+func TestParseMatchup(t *testing.T) {
+	read := func(f string) Matchup {
+		b, err := os.ReadFile("testdata/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := ParseMatchup(string(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	g := read("gwen_vs_darius.txt")
+	if len(g.Lane) != 62 || g.LaneAdvantage != "Darius" || g.PlayStyle != "defensive" {
+		t.Fatalf("gwen vs darius: %d lane, %q, %q", len(g.Lane), g.LaneAdvantage, g.PlayStyle)
+	}
+	if len(g.Runes) == 0 || g.Runes[0].Keystone != "Conqueror" || len(g.Runes[0].PerkIDs) != 9 || len(g.Boots) == 0 {
+		t.Fatalf("matchup build: %+v / %+v", g.Runes, g.Boots)
+	}
+	// both lists count the first champion's wins: they add up to the games
+	d := read("darius_vs_gwen.txt")
+	gd, ok1 := g.Against("Darius")
+	dg, ok2 := d.Against("Gwen")
+	if !ok1 || !ok2 || gd.Wins != 433 || gd.Games != 835 || dg.Wins+gd.Wins != dg.Games {
+		t.Fatalf("Gwen vs Darius %+v, Darius vs Gwen %+v", gd, dg)
+	}
+	if m := read("gwen_vs_gwen.txt"); len(m.Lane) != 62 {
+		t.Fatalf("mirror: %d", len(m.Lane))
+	}
+}
+
+func TestMatchupKey(t *testing.T) {
+	for in, want := range map[string]string{"Dr. Mundo": "DR_MUNDO", "Lee Sin": "LEE_SIN", "Kai'Sa": "KAISA", "Wukong": "WUKONG",
+		"Nunu & Willump": "NUNU_WILLUMP", "Renata Glasc": "RENATA_GLASC", "Kha'Zix": "KHAZIX", "Jarvan IV": "JARVAN_IV", "Gwen": "GWEN"} {
+		if got := MatchupKey(in); got != want {
+			t.Errorf("MatchupKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

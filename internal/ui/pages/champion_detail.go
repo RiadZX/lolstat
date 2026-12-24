@@ -43,7 +43,7 @@ func (p *ChampionDetail) Help() []Binding {
 	if p.allEnemies {
 		mode = "lane opponent"
 	}
-	return []Binding{{"↑↓", "recent games"}, {"⏎", "open match"}, {"m", "matchups: " + mode}}
+	return []Binding{{"↑↓", "recent games"}, {"⏎", "open match"}, {"m", "matchups: " + mode}, {"c", "OP.GG counters"}}
 }
 
 type champDetailLoaded struct {
@@ -72,6 +72,8 @@ func (p *ChampionDetail) Update(msg tea.Msg, ctx *Context) tea.Cmd {
 		switch m.String() {
 		case "m":
 			p.allEnemies = !p.allEnemies
+		case "c":
+			return Send(Push{Page: NewCounters(p.champ, p.champID, mainPosOn(ctx, p.champID), "")})
 		case "enter":
 			if p.cursor >= 0 && p.cursor < len(games) {
 				return Send(OpenMatch{GameID: games[p.cursor].GameID})

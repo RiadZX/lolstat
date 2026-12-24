@@ -69,7 +69,9 @@ func (s *Service) cached(ctx context.Context, key, source string, fetch func(con
 	if err == nil && ok(text) {
 		now := time.Now()
 		_ = s.Cache.CachePut(key, text)
-		_, _, _ = s.Cache.SaveRaw(source, key, []byte(text), now)
+		if source != "" { // a history copy; matchup guides are too big to keep each version
+			_, _, _ = s.Cache.SaveRaw(source, key, []byte(text), now)
+		}
 		c.text, c.at = text, now
 		return text, now, nil
 	}
@@ -123,6 +125,29 @@ func (s *Service) LaneMeta(ctx context.Context) (LaneMeta, time.Time, error) {
 		return nil, time.Time{}, err
 	}
 	m, err := ParseLaneMeta(text)
+	return m, at, err
+}
+
+// Matchup returns OP.GG's guide for champion against opponent in a
+// position (lolstat form). Its Lane list is the champion's record against
+// every lane opponent; with the champion as its own opponent only that list
+// comes back, which is how the full counter list is read.
+func (s *Service) Matchup(ctx context.Context, champion, opponent, position string) (Matchup, time.Time, error) {
+	pos := Positions[position]
+	if pos == "" {
+		return Matchup{}, time.Time{}, errors.New("opgg: no position")
+	}
+	key := "opgg:matchup:" + ChampionKey(champion) + ":" + ChampionKey(opponent) + ":" + pos
+	parse := func(text string) bool {
+		m, err := ParseMatchup(text)
+		return err == nil && len(m.Lane) > 0
+	}
+	fetch := func(ctx context.Context) (string, error) { return s.Client.MatchupText(ctx, champion, opponent, pos) }
+	text, at, err := s.cached(ctx, key, "", fetch, parse)
+	if err != nil {
+		return Matchup{}, time.Time{}, err
+	}
+	m, err := ParseMatchup(text)
 	return m, at, err
 }
 

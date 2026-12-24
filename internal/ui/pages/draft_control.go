@@ -27,7 +27,7 @@ import (
 func (p *Draft) Help() []Binding {
 	return []Binding{{"↑↓", "choose a champion"}, {"/", "search every champion"}, {"⏎", "hover it in the client"},
 		{"L L", "lock in / ban (press twice)"}, {"R", "import OP.GG runes for your champion"}, {"F", "set OP.GG summoner spells"},
-		{"D", "your deep dive on it"}, {"b", "OP.GG / your recent games"}, {"p", "lane for OP.GG (blind pick)"}}
+		{"c", "its counters and how to beat them"}, {"D", "your deep dive on it"}, {"b", "OP.GG / your recent games"}, {"p", "lane for OP.GG (blind pick)"}}
 }
 
 // Capturing is true while the search box takes the keys.
@@ -299,6 +299,14 @@ func (p *Draft) onKey(m tea.KeyMsg, ctx *Context) tea.Cmd {
 		return p.runes(ctx)
 	case "F":
 		return p.summoners(ctx)
+	case "c", "C":
+		if p.cursor < len(rows) {
+			if pos := p.draftPos(cs); pos != "" {
+				id := rows[p.cursor].id
+				return Send(Push{Page: NewCounters(champName(ctx, id), id, pos, "")})
+			}
+			p.setStatus("no lane yet: press p to pick the lane for counters", true)
+		}
 	case "D", "d":
 		if p.cursor < len(rows) {
 			id := rows[p.cursor].id
