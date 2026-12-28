@@ -17,7 +17,7 @@ func (p *Overview) Guide() []string {
 func (p *Live) Guide() []string {
 	return []string{
 		"Opens by itself when a game starts (turn off with a). Reads the game's own local API, so it works only on this PC while you are in game.",
-		"Scoreboard with items, gold estimate and KDA for all 10 players, the event feed, a chart (c: CS, team gold lead by item value, your gold) and your network.",
+		"Scoreboard with every player's rank (looked up through your client when the game starts: solo, or flex marked f when they have no solo rank), items, gold estimate and KDA for all 10 players, the event feed, a chart (c: CS, team gold lead by item value, your gold) and your network.",
 		"Your builds: OP.GG's build for your champion and rank with the items you own ticked and the next one named, then what you bought in your earlier games on this champion, against this lane opponent first.",
 		"s switches the scoreboard to scout mode: each player's rank and recent record, and how you did with and against them before.",
 	}

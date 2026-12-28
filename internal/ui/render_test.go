@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +110,12 @@ func TestRenderAllPages(t *testing.T) {
 			t.Fatalf("scout %s: err %q, %d games", pl.RiotID, sp.Err, len(sp.Games))
 		}
 		feed(bus.Scout{SessionID: 999, Player: sp})
+	}
+	// ranks show on the normal scoreboard too, without scout mode
+	render("live_ranks")
+	app.Update(tea.WindowSizeMsg{Width: 160, Height: 45})
+	if f := ansi.Strip(app.View()); !strings.Contains(f, "unranked") && !regexp.MustCompile(`(Iron|Bronze|Silver|Gold|Plat|Emer|Dia) [1-4]`).MatchString(f) {
+		t.Fatalf("no ranks on the Live scoreboard:\n%s", f)
 	}
 	feed(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
 	render("live_scout")

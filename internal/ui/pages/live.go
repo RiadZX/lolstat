@@ -181,6 +181,12 @@ func (p *Live) View(ctx *Context, width, height int) string {
 		if sw >= 100 {
 			recW = 12
 		}
+		rankW := 0 // each player's rank, from the lookup at game start
+		if sw >= 64 {
+			rankW = 9
+		} else if sw >= 40 {
+			rankW = 4 // short: G2, P3
+		}
 		byName := champIDs(ctx)
 		for _, pl := range players {
 			isMe := me != nil && pl.RiotID == me.RiotID && pl.SummonerName == me.SummonerName
@@ -204,7 +210,11 @@ func (p *Live) View(ctx *Context, width, height int) string {
 				sb = append(sb, w.Fit(scoutLine(ctx, pl, isMe, lw+recW), lw+recW)+" "+w.FitRight(badge, 4))
 				continue
 			}
-			sb = append(sb, w.Fit(playerLine(ctx, pl, isMe, maxGold, lw), lw)+w.FitRight(rec, recW)+" "+w.FitRight(badge, 4))
+			rk := ""
+			if rankW > 0 {
+				rk = playerRank(ctx, pl, isMe, rankW)
+			}
+			sb = append(sb, rk+w.Fit(playerLine(ctx, pl, isMe, maxGold, lw-rankW), lw-rankW)+w.FitRight(rec, recW)+" "+w.FitRight(badge, 4))
 		}
 	}
 	sbTitle, sbNote := "Scoreboard", "s: scout"
@@ -742,14 +752,7 @@ func scoutLine(ctx *Context, pl liveclient.Player, isMe bool, width int) string 
 	rank := t.Faint.Render(w.Fit("unranked", 15))
 	season := w.Fit("", 12)
 	if r, ok := sp.Rank("RANKED_SOLO_5x5"); ok {
-		lbl := map[string]string{"PLATINUM": "Plat", "GRANDMASTER": "GM", "CHALLENGER": "Chall"}[r.Tier]
-		if lbl == "" {
-			lbl = strings.ToUpper(r.Tier[:1]) + strings.ToLower(r.Tier[1:])
-		}
-		if d := map[string]string{"I": "1", "II": "2", "III": "3", "IV": "4"}[r.Division]; d != "" && r.Tier != "MASTER" && r.Tier != "GRANDMASTER" && r.Tier != "CHALLENGER" {
-			lbl += " " + d
-		}
-		rank = lipgloss.NewStyle().Foreground(t.Tier(r.Tier)).Bold(true).Render(w.Fit(lbl+" "+itoa(r.LP)+"LP", 15))
+		rank = lipgloss.NewStyle().Foreground(t.Tier(r.Tier)).Bold(true).Render(w.Fit(rankLabel(r.Tier, r.Division)+" "+itoa(r.LP)+"LP", 15))
 		if n := r.Wins + r.Losses; n > 0 {
 			wr := float64(r.Wins) / float64(n)
 			season = t.Label.Render(w.FitRight(itoa(r.Wins)+"-"+itoa(r.Losses), 7)) + lipgloss.NewStyle().Foreground(wrColor(t, wr, n)).Render(w.FitRight(pct(wr), 5))
@@ -786,4 +789,71 @@ func scoutLine(ctx *Context, pl liveclient.Player, isMe bool, width int) string 
 		return w.Fit(head+rank+form+streak+"  "+champ, width)
 	}
 	return w.Fit(head+rank+season+t.Faint.Render(" │ last 20 ")+form+streak+t.Faint.Render(" │ ")+champ, width)
+}
+
+// rankLabel is a short rank: "Gold 2", "Plat 4", "Master".
+func rankLabel(tier, division string) string {
+	lbl := map[string]string{"PLATINUM": "Plat", "EMERALD": "Emer", "DIAMOND": "Dia", "GRANDMASTER": "GM", "CHALLENGER": "Chall"}[tier]
+	if lbl == "" && tier != "" {
+		lbl = strings.ToUpper(tier[:1]) + strings.ToLower(tier[1:])
+	}
+	if d := map[string]string{"I": "1", "II": "2", "III": "3", "IV": "4"}[division]; d != "" && tier != "MASTER" && tier != "GRANDMASTER" && tier != "CHALLENGER" {
+		lbl += " " + d
+	}
+	return lbl
+}
+
+// rankAbbrev is a rank in two or three letters: G2, P3, M, GM, C.
+func rankAbbrev(tier, division string) string {
+	lbl := map[string]string{"IRON": "I", "BRONZE": "B", "SILVER": "S", "GOLD": "G", "PLATINUM": "P", "EMERALD": "E", "DIAMOND": "D",
+		"MASTER": "M", "GRANDMASTER": "GM", "CHALLENGER": "C"}[tier]
+	if d := map[string]string{"I": "1", "II": "2", "III": "3", "IV": "4"}[division]; d != "" && len(lbl) == 1 && tier != "MASTER" && tier != "CHALLENGER" {
+		lbl += d
+	}
+	return lbl
+}
+
+// playerRank is a player's solo rank for the scoreboard (flex, marked "f",
+// when they have no solo rank), from the lookup made when the game started.
+func playerRank(ctx *Context, pl liveclient.Player, isMe bool, width int) string {
+	t := ctx.Theme
+	short := width < 9
+	cell := func(tier, division, mark string) string {
+		lbl := rankLabel(tier, division)
+		if short {
+			lbl = rankAbbrev(tier, division)
+			mark = ""
+		}
+		return lipgloss.NewStyle().Foreground(t.Tier(tier)).Bold(true).Render(w.Fit(lbl+mark, width-1)) + " "
+	}
+	unranked := "unranked"
+	if short {
+		unranked = "—"
+	}
+	if isMe {
+		if r, ok := ctx.Rank(); ok {
+			mark := ""
+			if r.Queue == "RANKED_FLEX_SR" {
+				mark = "f"
+			}
+			return cell(r.Tier, r.Division, mark)
+		}
+		return t.Faint.Render(w.Fit(unranked, width-1)) + " "
+	}
+	sp, ok := ctx.Scout[pl.RiotID]
+	switch {
+	case pl.IsBot:
+		return t.Faint.Render(w.Fit("bot", width))
+	case !ok || ctx.ScoutFor != ctx.Live.SessionID:
+		return t.Faint.Render(w.Fit("…", width))
+	case sp.Err != "":
+		return t.Faint.Render(w.Fit("?", width))
+	}
+	if r, ok := sp.Rank("RANKED_SOLO_5x5"); ok {
+		return cell(r.Tier, r.Division, "")
+	}
+	if r, ok := sp.Rank("RANKED_FLEX_SR"); ok {
+		return cell(r.Tier, r.Division, "f")
+	}
+	return t.Faint.Render(w.Fit("unranked", width-1)) + " "
 }
